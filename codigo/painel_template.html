@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel LAI FalaBR</title>
+<!-- Fonte da marca (Plus Jakarta Sans). Sem internet, o painel usa Segoe UI ou Roboto, como prevê o manual. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>
+  // Aplica o tema salvo antes de desenhar, para não piscar.
+  try { const t = localStorage.getItem('painel-lai-tema'); if (t === 'claro' || t === 'escuro') document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+<style>
+  /* Cores da paleta Dataprev (manual de identidade visual 2025). Texto em cinza (no máximo 85% de preto). */
+  :root {
+    color-scheme: light;
+    --bg: #f3f6f9; --panel: #ffffff; --fg: #333333; --muted: #5d6874; --line: #dde4eb;
+    --accent: #0066b3; --accent-2: #0094ad; --ok: #76b043; --warn: #fed402; --bad: #faa61a; --bad-text: #b5650a;
+    --neutral: #d1d3d4; --hover: rgba(0,102,179,.06); --shadow: 0 1px 2px rgba(0,40,80,.06);
+    --stripe: linear-gradient(90deg, #0066b3, #009eda 35%, #76b043 65%, #fed402);
+  }
+  :root[data-theme="escuro"] {
+    color-scheme: dark;
+    --bg: #0c1826; --panel: #13243a; --fg: #e9eff5; --muted: #9db0c4; --line: #22374f;
+    --accent: #5cbeec; --accent-2: #4dc5d5; --ok: #8ebe3f; --warn: #ffde40; --bad: #faa61a; --bad-text: #faa61a;
+    --neutral: #4a5f75; --hover: rgba(92,190,236,.09); --shadow: none;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="claro"]) {
+      color-scheme: dark;
+      --bg: #0c1826; --panel: #13243a; --fg: #e9eff5; --muted: #9db0c4; --line: #22374f;
+      --accent: #5cbeec; --accent-2: #4dc5d5; --ok: #8ebe3f; --warn: #ffde40; --bad: #faa61a; --bad-text: #faa61a;
+      --neutral: #4a5f75; --hover: rgba(92,190,236,.09); --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 "Plus Jakarta Sans", "Segoe UI", Roboto, system-ui, sans-serif; }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 0 16px 48px; display: flex; flex-direction: column; gap: 20px; }
+  .topo { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 18px 0 14px; border-bottom: 1px solid var(--line); position: relative; }
+  .topo::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: var(--stripe); border-radius: 2px; }
+  .marca { display: flex; align-items: center; gap: 14px; }
+  .marca img { height: 56px; width: auto; display: block; }
+  .marca .sep { width: 1px; align-self: stretch; background: var(--line); }
+  .marca .nome { font-size: 13px; line-height: 1.3; color: var(--muted); }
+  .marca .nome b { display: block; color: var(--fg); font-size: 15px; font-weight: 600; }
+  .logo-escura { display: none !important; }
+  :root[data-theme="escuro"] .logo-clara { display: none !important; }
+  :root[data-theme="escuro"] .logo-escura { display: block !important; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="claro"]) .logo-clara { display: none !important; }
+    :root:not([data-theme="claro"]) .logo-escura { display: block !important; }
+  }
+  .tema { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--panel); }
+  .tema button { font: inherit; font-size: 12px; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; }
+  .tema button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+  :root[data-theme="escuro"] .tema button[aria-pressed="true"] { color: #0c1826; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="claro"]) .tema button[aria-pressed="true"] { color: #0c1826; } }
+  h1 { font: 700 28px/1.2 "Plus Jakarta Sans", "Segoe UI", Roboto, sans-serif; margin: 0; letter-spacing: -0.01em; }
+  h1 .ano { color: var(--accent); }
+  h2 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+  .lede { margin: 8px 0 0; max-width: 72ch; font-size: 16px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+  .filtros label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); flex: 1 1 150px; min-width: 140px; }
+  .filtros label.largo { flex: 3 1 280px; }
+  select, .btn, input[type=file] { font: inherit; font-size: 13px; color: var(--fg); }
+  select { width: 100%; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+  .btn { padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btn.prim { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  :root[data-theme="escuro"] .btn.prim { color: #0c1826; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="claro"]) .btn.prim { color: #0c1826; } }
+  a { color: var(--accent); }
+  select:focus-visible, .btn:focus-visible, .tema button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; min-width: 0; box-shadow: var(--shadow); }
+  .kpi { border-top: 3px solid var(--accent); }
+  .kpi .v { display: block; font: 700 26px/1.15 "Plus Jakarta Sans", "Segoe UI", Roboto, sans-serif; color: var(--accent); font-variant-numeric: tabular-nums; margin: 4px 0 2px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 12px; }
+  .full { grid-column: 1 / -1; }
+  .chart { position: relative; min-height: 220px; }
+  .bars { display: flex; flex-direction: column; gap: 6px; }
+  .bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; font-size: 13px; border-radius: 4px; padding: 2px 4px; margin: 0 -4px; }
+  .bar.clic { cursor: pointer; }
+  .bar.clic:hover, .bar.clic:focus-visible { background: var(--hover); outline: none; }
+  .bar .l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar .n { font-variant-numeric: tabular-nums; color: var(--muted); text-align: right; }
+  .bar .track { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: var(--hover); overflow: hidden; }
+  .bar .fill { height: 100%; border-radius: 4px; }
+  .bar.off .fill { opacity: .35; }
+  .bar.on .l { font-weight: 600; }
+  .tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 4px 14px rgba(0,0,0,.15); border-radius: 8px; padding: 6px 8px; font-size: 12px; white-space: nowrap; }
+  svg text { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .tablewrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted); font-weight: 600; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: var(--hover); }
+  tbody tr.on { font-weight: 600; }
+  .bad { color: var(--bad-text); font-weight: 600; }
+  details summary { cursor: pointer; font-weight: 600; }
+  details ul, details ol { padding-left: 1.2em; line-height: 1.6; }
+  .upd-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 8px; }
+  #status.erro { color: var(--bad-text); }
+  #status.ok { color: var(--ok); }
+  input[type=file] { max-width: 100%; }
+  :root[data-embutido] #atualizar { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topo">
+    <div class="marca">
+      <img class="logo-clara" alt="Dataprev" src="data:image/png;base64,/*__LOGO_COR__*/">
+      <img class="logo-escura" alt="Dataprev" src="data:image/png;base64,/*__LOGO_BRANCA__*/">
+      <span class="sep"></span>
+      <span class="nome"><b>Painel LAI</b>Dados abertos do FalaBR</span>
+    </div>
+    <div class="tema" role="group" aria-label="Tema">
+      <button type="button" data-tema="auto">Automático</button>
+      <button type="button" data-tema="claro">Claro</button>
+      <button type="button" data-tema="escuro">Escuro</button>
+    </div>
+  </div>
+  <header>
+    <h1>Pedidos de acesso à informação — FalaBR <span id="ano" class="ano"></span></h1>
+    <p class="lede">Foram <b id="l-total">—</b> pedidos registrados <span id="l-escopo">em todo o FalaBR</span>. Entre os que já têm decisão, <b id="l-conc">—</b> tiveram acesso concedido e <b id="l-neg">—</b> foram negados; a resposta veio em média em <b id="l-dias">—</b> dias.</p>
+    <p class="muted">Fonte: dados abertos LAI do FalaBR (CGU), pedidos registrados de 01/01 até <span class="data-ref">—</span>. Clique numa barra, mês ou linha para filtrar.</p>
+  </header>
+
+  <section class="filtros" aria-label="Filtros">
+    <label>Esfera<select id="f-esfera"></select></label>
+    <label>UF (estadual/municipal)<select id="f-uf"></select></label>
+    <label class="largo">Órgão destinatário<select id="f-orgao"></select></label>
+    <label>Mês de registro<select id="f-mes">
+      <option value="">Todos os meses</option>
+      <option value="1">Janeiro</option><option value="2">Fevereiro</option><option value="3">Março</option>
+      <option value="4">Abril</option><option value="5">Maio</option><option value="6">Junho</option>
+      <option value="7">Julho</option><option value="8">Agosto</option><option value="9">Setembro</option>
+      <option value="10">Outubro</option><option value="11">Novembro</option><option value="12">Dezembro</option>
+    </select></label>
+    <button type="button" class="btn" id="limpar">Limpar filtros</button>
+  </section>
+
+  <section class="kpis">
+    <div class="card kpi"><span class="muted">Pedidos</span><span class="v" id="k-pedidos">—</span><span class="muted">registrados no período</span></div>
+    <div class="card kpi"><span class="muted">Acesso concedido</span><span class="v" id="k-conc">—</span><span class="muted">dos pedidos com decisão</span></div>
+    <div class="card kpi"><span class="muted">Parcialmente concedido</span><span class="v" id="k-parc">—</span><span class="muted">dos pedidos com decisão</span></div>
+    <div class="card kpi"><span class="muted">Acesso negado</span><span class="v" id="k-neg">—</span><span class="muted">dos pedidos com decisão</span></div>
+    <div class="card kpi"><span class="muted">Tempo médio de resposta</span><span class="v" id="k-dias">—</span><span class="muted">dias corridos</span></div>
+    <div class="card kpi"><span class="muted">Respondidos no prazo</span><span class="v" id="k-prazo">—</span><span class="muted">dos respondidos</span></div>
+    <div class="card kpi"><span class="muted">Prorrogados</span><span class="v" id="k-prorr">—</span><span class="muted">dos pedidos</span></div>
+  </section>
+
+  <section class="grid">
+    <div class="card full">
+      <h2>Pedidos registrados por mês</h2>
+      <div class="chart" id="c-mes"></div>
+      <p class="muted">O mês mais recente está incompleto: os dados vão até <span class="data-ref">—</span>.</p>
+    </div>
+    <div class="card"><h2>Decisão dada ao pedido</h2><div class="bars" id="c-decisao"></div></div>
+    <div class="card"><h2>Esfera do órgão</h2><div class="bars" id="c-esfera"></div></div>
+    <div class="card"><h2>Assuntos mais pedidos</h2><div class="bars" id="c-assunto"></div></div>
+    <div class="card"><h2>Motivos das negativas (totais e parciais)</h2><div class="bars" id="c-motivo"></div></div>
+    <div class="card"><h2>Pedidos a órgãos estaduais e municipais, por UF</h2><div class="bars" id="c-uf"></div></div>
+    <div class="card">
+      <h2>Quem pede</h2><div class="bars" id="c-tipo"></div>
+      <h2 style="margin-top:16px">Canal de entrada</h2><div class="bars" id="c-origem"></div>
+    </div>
+    <div class="card full">
+      <h2>Órgãos com mais pedidos</h2>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Órgão</th><th>Pedidos</th><th>Concedido</th><th>Negado</th><th>Dias médios</th><th>No prazo</th><th>Prorrogados</th></tr></thead>
+        <tbody id="t-orgaos"></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <section class="card" id="atualizar">
+    <h2>Atualizar dados</h2>
+    <ol class="muted" style="margin:0">
+      <li>Baixe o arquivo mais recente da CGU: <a id="upd-link" href="https://dadosabertos-download.cgu.gov.br/FalaBR/Arquivos_FalaBR/" target="_blank" rel="noopener">Pedidos_csv_AAAA.zip</a> (cerca de 10 MB, renovado todo dia).</li>
+      <li>Escolha o arquivo baixado e clique em <b>Atualizar</b>. Tudo é processado no seu computador; nada é enviado para lugar nenhum.</li>
+      <li>Clique em <b>Salvar painel atualizado</b> para baixar uma cópia deste arquivo já com os dados novos, e compartilhe essa cópia.</li>
+    </ol>
+    <div class="upd-row">
+      <input type="file" id="upd-file" accept=".zip,application/zip" aria-label="Arquivo Pedidos_csv do ano">
+      <button type="button" class="btn prim" id="upd-go" disabled>Atualizar</button>
+      <button type="button" class="btn" id="upd-salvar" hidden>Salvar painel atualizado</button>
+    </div>
+    <p class="muted" id="status" aria-live="polite"></p>
+  </section>
+
+  <details>
+    <summary>Como os números são calculados</summary>
+    <ul class="muted">
+      <li><b>Pedidos</b>: pedidos de acesso à informação registrados no FalaBR no ano, pela data de registro.</li>
+      <li><b>Concedido, parcialmente concedido e negado</b>: percentuais sobre os pedidos que já têm decisão. Os demais desfechos (informação inexistente, órgão sem competência, não é pedido de informação, pergunta duplicada) completam os 100%. Pedidos ainda em tramitação ficam de fora.</li>
+      <li><b>Tempo médio de resposta</b>: dias corridos entre a data de registro e a data de resposta, só para pedidos respondidos.</li>
+      <li><b>Respondidos no prazo</b>: respondidos até a data-limite de atendimento (que já inclui a prorrogação, quando houve).</li>
+      <li><b>Prefeituras e câmaras</b> aparecem com o nome do município, já que o arquivo original usa o mesmo nome para todas.</li>
+      <li>Dados gerados em <span id="gerado">—</span> a partir de <span id="entrada">—</span>.</li>
+    </ul>
+  </details>
+</div>
+
+<script id="dados" type="application/json">/*__DADOS__*/</script>
+<script>/*__ATUALIZADOR__*/</script>
+<script>
+(() => {
+  // Aberto o modelo em vez do painel gerado: avisa e para.
+  if (typeof window.FBUpd === 'undefined' || /^\s*\/\*__DADOS__\*\/\s*$/.test(document.getElementById('dados').textContent)) {
+    const aviso = document.createElement('div');
+    aviso.setAttribute('role', 'alert');
+    aviso.style.cssText = 'position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);z-index:9;padding:24px;text-align:center';
+    aviso.innerHTML = '<div style="max-width:520px"><h1 style="margin-bottom:12px">Este é o modelo do painel, sem dados</h1>'
+      + '<p>Para ver ou compartilhar o painel, abra o arquivo <b>painel_lai_falabr.html</b>.</p>'
+      + '<p class="muted">Este modelo só é usado pelo script gerar_painel.py para montar o painel.</p></div>';
+    document.body.append(aviso);
+    return;
+  }
+  // Cópia do próprio arquivo, guardada antes de desenhar, para "Salvar painel atualizado".
+  const FONTE = '<!doctype html>\n' + document.documentElement.outerHTML.replace(/^<html([^>]*?) data-theme="[^"]*"/, '<html$1');
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, props = {}, ...filhos) => { const e = document.createElement(tag); Object.assign(e, props); e.append(...filhos); return e; };
+  const nf = new Intl.NumberFormat('pt-BR');
+  const n1 = new Intl.NumberFormat('pt-BR', {minimumFractionDigits: 1, maximumFractionDigits: 1});
+  const nc = new Intl.NumberFormat('pt-BR', {notation: 'compact', maximumFractionDigits: 1});
+  const fN = (v) => (v == null ? '—' : nf.format(v));
+  const fP = (v) => (v == null ? '—' : n1.format(v) + '%');
+  const fD = (v) => (v == null ? '—' : n1.format(v));
+  const pct = (a, b) => (b ? Math.round((1000 * a) / b) / 10 : null);
+  const UF_FED = 'Federal / não se aplica';
+  const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+
+  let dados = null, linhas = [];
+  const filtro = {esfera: '', uf: '', orgao: '', mes: ''};
+
+  function carregar(d) {
+    dados = d;
+    const dc = ['esfera', 'orgao', 'uf', 'assunto', 'decisao', 'situacao', 'espec', 'origem', 'tipo'];
+    linhas = d.linhas.map((l) => {
+      const r = {mes: l[0]};
+      dc.forEach((c, i) => { r[c] = d.dims[c][l[i + 1]]; });
+      r.pedidos = l[10]; r.prorrogados = l[11]; r.respondidos = l[12]; r.soma_dias = l[13]; r.no_prazo = l[14];
+      return r;
+    });
+    const [y, m, dd] = (d.dataReferencia || '').split('-');
+    document.querySelectorAll('.data-ref').forEach((s) => { s.textContent = dd ? `${dd}/${m}/${y}` : '—'; });
+    $('ano').textContent = d.ano;
+    document.title = 'Painel LAI FalaBR ' + d.ano;
+    $('gerado').textContent = d.geradoEm || '—';
+    const ent = (d.meta || []).find((x) => /entrada/i.test(x.label));
+    $('entrada').textContent = ent ? ent.value : 'arquivo da CGU';
+    desenhar();
+  }
+
+  const passa = (r, semMes) => (!filtro.esfera || r.esfera === filtro.esfera) && (!filtro.uf || r.uf === filtro.uf)
+    && (!filtro.orgao || r.orgao === filtro.orgao) && (semMes || !filtro.mes || r.mes === Number(filtro.mes));
+  const somarPor = (rows, campo, pula) => {
+    const m = new Map(); let t = 0;
+    for (const r of rows) { if (pula && pula(r)) continue; m.set(r[campo], (m.get(r[campo]) || 0) + r.pedidos); t += r.pedidos; }
+    return [...m].map(([k, n]) => ({k, n, p: t ? Math.round((1000 * n) / t) / 10 : 0})).sort((a, b) => b.n - a.n);
+  };
+  const setFiltro = (mudanca) => { Object.assign(filtro, mudanca); desenhar(); };
+
+  function barras(alvo, itens, opts = {}) {
+    const box = $(alvo);
+    if (!itens.length) { box.replaceChildren(el('p', {className: 'muted', textContent: 'Nenhum pedido neste filtro.'})); return; }
+    const max = itens[0].n || 1;
+    const atual = opts.param ? filtro[opts.param] : '';
+    box.replaceChildren(...itens.map((it) => {
+      const fill = el('div', {className: 'fill'});
+      fill.style.width = (100 * it.n / max) + '%';
+      fill.style.background = opts.cor ? opts.cor(it.k) : 'var(--accent)';
+      const row = el('div', {className: 'bar' + (opts.param ? ' clic' : '') + (atual ? (atual === it.k ? ' on' : ' off') : '')},
+        el('span', {className: 'l', textContent: it.k, title: it.k}),
+        el('span', {className: 'n', textContent: fN(it.n) + ' · ' + fP(it.p)}),
+        el('div', {className: 'track'}, fill));
+      if (opts.param) {
+        row.tabIndex = 0; row.setAttribute('role', 'button');
+        const go = () => setFiltro({[opts.param]: atual === it.k ? '' : it.k, ...(opts.param !== 'orgao' ? {orgao: ''} : {})});
+        row.addEventListener('click', go);
+        row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+      }
+      return row;
+    }));
+  }
+
+  function graficoMes(meses) {
+    const box = $('c-mes');
+    const W = Math.max(280, box.clientWidth), H = 220, t = 18, b = 24, r = 6;
+    const max = Math.max(...meses, 1);
+    const passo = Math.pow(10, Math.floor(Math.log10(max)));
+    const topo = Math.ceil(max / passo) * passo;
+    const l = 8 + String(nc.format(topo)).length * 8;
+    const y = (v) => H - b - (v / topo) * (H - b - t);
+    const bw = (W - l - r) / 12;
+    const sel = filtro.mes ? Number(filtro.mes) : 0;
+    const NS = 'http://www.w3.org/2000/svg';
+    const s = (tag, at) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); return e; };
+    const svg = s('svg', {width: W, height: H, role: 'img', 'aria-label': 'Pedidos por mês: ' + meses.map((v, i) => MESES[i].slice(0, 3) + ' ' + fN(v)).join(', ')});
+    for (let i = 0; i <= 4; i++) {
+      const v = (topo / 4) * i;
+      svg.append(s('line', {x1: l, x2: W - r, y1: y(v), y2: y(v), stroke: 'var(--line)'}));
+      const tx = s('text', {x: l - 6, y: y(v) + 4, 'text-anchor': 'end'}); tx.textContent = nc.format(v); svg.append(tx);
+    }
+    const tip = el('div', {className: 'tip', hidden: true});
+    meses.forEach((v, i) => {
+      const x = l + i * bw + bw * 0.15, w = bw * 0.7;
+      const rect = s('rect', {x, width: w, y: y(v), height: Math.max(0, y(0) - y(v)), rx: 3, fill: 'var(--accent)', opacity: sel && sel !== i + 1 ? 0.35 : 1});
+      rect.style.cursor = 'pointer';
+      rect.addEventListener('mousemove', (e) => {
+        tip.hidden = false; tip.textContent = MESES[i] + ': ' + fN(v) + ' pedidos';
+        const bx = box.getBoundingClientRect();
+        tip.style.left = Math.min(e.clientX - bx.left + 12, box.clientWidth - tip.offsetWidth - 4) + 'px';
+        tip.style.top = Math.max(0, e.clientY - bx.top - 36) + 'px';
+      });
+      rect.addEventListener('mouseleave', () => { tip.hidden = true; });
+      rect.addEventListener('click', () => setFiltro({mes: sel === i + 1 ? '' : String(i + 1)}));
+      svg.append(rect);
+      const lb = s('text', {x: x + w / 2, y: H - 6, 'text-anchor': 'middle'}); lb.textContent = MESES[i].slice(0, 3); svg.append(lb);
+      if (w >= 30 && v) { const vt = s('text', {x: x + w / 2, y: y(v) - 4, 'text-anchor': 'middle'}); vt.textContent = nc.format(v); svg.append(vt); }
+    });
+    box.replaceChildren(svg, tip);
+  }
+
+  function opcoes(id, todos, valores, atual) {
+    const s = $(id);
+    s.replaceChildren(new Option(todos, ''), ...valores.map((v) => new Option(v, v)));
+    s.value = valores.includes(atual) ? atual : '';
+  }
+  const distintos = (campo, f) => { const st = new Set(); for (const r of linhas) if (!f || f(r)) st.add(r[campo]); return [...st].sort((a, b) => a.localeCompare(b, 'pt-BR')); };
+
+  function desenhar() {
+    const sel = linhas.filter((r) => passa(r));
+    // indicadores
+    let n = 0, pr = 0, rs = 0, di = 0, pz = 0, cd = 0, c = 0, p = 0, ng = 0;
+    for (const r of sel) {
+      n += r.pedidos; pr += r.prorrogados; rs += r.respondidos; di += r.soma_dias; pz += r.no_prazo;
+      if (r.decisao !== '(sem decisão)') cd += r.pedidos;
+      if (r.decisao === 'Acesso Concedido') c += r.pedidos;
+      if (r.decisao === 'Acesso Parcialmente Concedido') p += r.pedidos;
+      if (r.decisao === 'Acesso Negado') ng += r.pedidos;
+    }
+    const dias = rs ? Math.round((10 * di) / rs) / 10 : null;
+    $('k-pedidos').textContent = $('l-total').textContent = fN(n);
+    $('k-conc').textContent = $('l-conc').textContent = fP(pct(c, cd));
+    $('k-parc').textContent = fP(pct(p, cd));
+    $('k-neg').textContent = $('l-neg').textContent = fP(pct(ng, cd));
+    $('k-dias').textContent = $('l-dias').textContent = fD(dias);
+    $('k-prazo').textContent = fP(pct(pz, rs));
+    $('k-prorr').textContent = fP(pct(pr, n));
+    const partes = [];
+    if (filtro.orgao) partes.push('para ' + filtro.orgao); else if (filtro.esfera) partes.push('na esfera ' + filtro.esfera.toLowerCase());
+    if (filtro.uf) partes.push('em ' + filtro.uf);
+    if (filtro.mes) partes.push('em ' + MESES[Number(filtro.mes) - 1]);
+    $('l-escopo').textContent = 'em ' + dados.ano + ' ' + (partes.length ? partes.join(', ') : 'em todo o FalaBR');
+
+    // gráficos
+    const meses = new Array(12).fill(0);
+    for (const r of linhas) if (passa(r, true)) meses[r.mes - 1] += r.pedidos;
+    graficoMes(meses);
+    const corDec = (k) => k === 'Acesso Concedido' ? 'var(--ok)' : k === 'Acesso Negado' ? 'var(--bad)' : k === 'Acesso Parcialmente Concedido' ? 'var(--warn)' : 'var(--neutral)';
+    barras('c-decisao', somarPor(sel, 'decisao'), {cor: corDec});
+    barras('c-esfera', somarPor(sel, 'esfera'), {param: 'esfera'});
+    barras('c-assunto', somarPor(sel, 'assunto').slice(0, 12));
+    const negs = sel.filter((r) => r.decisao === 'Acesso Negado' || r.decisao === 'Acesso Parcialmente Concedido').map((r) => ({...r, espec: r.espec || '(não informado)'}));
+    barras('c-motivo', somarPor(negs, 'espec').slice(0, 10), {cor: () => 'var(--bad)'});
+    barras('c-uf', somarPor(sel, 'uf', (r) => r.uf === UF_FED), {param: 'uf'});
+    barras('c-tipo', somarPor(sel, 'tipo'));
+    barras('c-origem', somarPor(sel, 'origem'));
+
+    // tabela de órgãos
+    const m = new Map();
+    for (const r of sel) {
+      let o = m.get(r.orgao);
+      if (!o) { o = {orgao: r.orgao, n: 0, cd: 0, c: 0, ng: 0, rs: 0, di: 0, pz: 0, pr: 0}; m.set(r.orgao, o); }
+      o.n += r.pedidos; o.rs += r.respondidos; o.di += r.soma_dias; o.pz += r.no_prazo; o.pr += r.prorrogados;
+      if (r.decisao !== '(sem decisão)') o.cd += r.pedidos;
+      if (r.decisao === 'Acesso Concedido') o.c += r.pedidos;
+      if (r.decisao === 'Acesso Negado') o.ng += r.pedidos;
+    }
+    const top = [...m.values()].sort((a, b) => b.n - a.n).slice(0, 20);
+    $('t-orgaos').replaceChildren(...(top.length ? top.map((o) => {
+      const neg = pct(o.ng, o.cd);
+      const tr = el('tr', {className: filtro.orgao === o.orgao ? 'on' : ''},
+        el('td', {textContent: o.orgao}), el('td', {textContent: fN(o.n)}), el('td', {textContent: fP(pct(o.c, o.cd))}),
+        el('td', {textContent: fP(neg), className: neg >= 20 ? 'bad' : ''}), el('td', {textContent: fD(o.rs ? Math.round((10 * o.di) / o.rs) / 10 : null)}),
+        el('td', {textContent: fP(pct(o.pz, o.rs))}), el('td', {textContent: fP(pct(o.pr, o.n))}));
+      tr.addEventListener('click', () => setFiltro({orgao: filtro.orgao === o.orgao ? '' : o.orgao}));
+      return tr;
+    }) : [el('tr', {}, el('td', {colSpan: 7, className: 'muted', textContent: 'Nenhum pedido neste filtro.'}))]));
+
+    // filtros
+    opcoes('f-esfera', 'Todas as esferas', distintos('esfera'), filtro.esfera);
+    opcoes('f-uf', 'Todas as UFs', distintos('uf', (r) => r.uf !== UF_FED && (!filtro.esfera || r.esfera === filtro.esfera)), filtro.uf);
+    const orgs = distintos('orgao', (r) => (!filtro.esfera || r.esfera === filtro.esfera) && (!filtro.uf || r.uf === filtro.uf));
+    opcoes('f-orgao', 'Todos os órgãos (' + orgs.length + ')', orgs, filtro.orgao);
+    $('f-mes').value = filtro.mes;
+    $('limpar').disabled = !(filtro.esfera || filtro.uf || filtro.orgao || filtro.mes);
+  }
+
+  $('f-esfera').addEventListener('change', (e) => setFiltro({esfera: e.target.value, orgao: ''}));
+  $('f-uf').addEventListener('change', (e) => setFiltro({uf: e.target.value, orgao: ''}));
+  $('f-orgao').addEventListener('change', (e) => setFiltro({orgao: e.target.value}));
+  $('f-mes').addEventListener('change', (e) => setFiltro({mes: e.target.value}));
+  $('limpar').addEventListener('click', () => setFiltro({esfera: '', uf: '', orgao: '', mes: ''}));
+  let larg = 0;
+  new ResizeObserver(() => { const w = $('c-mes').clientWidth; if (dados && w !== larg) { larg = w; desenhar(); } }).observe($('c-mes'));
+
+  // --- atualização a partir do ZIP da CGU ---
+  const status = (t, cls = '') => { $('status').textContent = t; $('status').className = 'muted ' + cls; };
+  $('upd-file').addEventListener('change', () => { $('upd-go').disabled = !$('upd-file').files.length; });
+  async function aplicar(file) {
+    const out = await FBUpd.processar(file, (t) => status(t));
+    carregar(out);
+    $('upd-salvar').hidden = false;
+    const [y, m, dd] = (out.dataReferencia || '').split('-');
+    status('Pronto: ' + fN(out.total) + ' pedidos, dados até ' + (dd ? `${dd}/${m}/${y}` : '?') + '. Clique em "Salvar painel atualizado" para guardar e compartilhar.', 'ok');
+    return out;
+  }
+  $('upd-go').addEventListener('click', async () => {
+    const f = $('upd-file').files[0]; if (!f) return;
+    $('upd-go').disabled = true;
+    try { await aplicar(f); }
+    catch (e) { status('Não foi possível atualizar: ' + (e && e.message ? e.message : e), 'erro'); }
+    finally { $('upd-go').disabled = !$('upd-file').files.length; }
+  });
+  function htmlAtualizado() {
+    const json = JSON.stringify(dados).replace(/</g, '\\u003c');
+    const ini = '<script id="dados" type="application/json">';
+    const a = FONTE.indexOf(ini), b = FONTE.indexOf('</' + 'script>', a);
+    return FONTE.slice(0, a + ini.length) + json + FONTE.slice(b);
+  }
+  $('upd-salvar').addEventListener('click', () => {
+    const blob = new Blob([htmlAtualizado()], {type: 'text/html'});
+    const a = el('a', {href: URL.createObjectURL(blob), download: 'painel_lai_' + dados.ano + '_' + (dados.dataReferencia || 'atualizado') + '.html'});
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  });
+  window.Painel = {aplicar, htmlAtualizado};
+  // Link de download: sempre o arquivo do ano corrente (a CGU publica um arquivo por ano).
+  (() => { const a = new Date().getFullYear(), l = $('upd-link'); l.href += `Pedidos_csv_${a}.zip`; l.textContent = `Pedidos_csv_${a}.zip`; })();
+
+  // --- integração com o painel unificado (casca): atualização e exportação por mensagem ---
+  if (window.parent !== window) {
+    const info = () => ({painel: 'falabr', ano: dados.ano, ref: dados.dataReferencia});
+    window.addEventListener('message', async (e) => {
+      const m = e.data;
+      if (e.source !== parent || !m || typeof m.tipo !== 'string') return;
+      const resp = (x) => parent.postMessage(Object.assign({id: m.id}, x), '*');
+      if (m.tipo === 'painel-lai-atualizar') {
+        try {
+          const out = await FBUpd.processar(m.arquivo, (t) => parent.postMessage({tipo: 'painel-lai-progresso', texto: 'FalaBR: ' + t}, '*'));
+          carregar(out);
+          resp({tipo: 'painel-lai-atualizado', ok: true, ano: out.ano, ref: out.dataReferencia, n: out.total, info: info()});
+        } catch (err) { resp({tipo: 'painel-lai-atualizado', ok: false, erro: (err && err.message) || String(err)}); }
+      } else if (m.tipo === 'painel-lai-html') resp({tipo: 'painel-lai-html', html: htmlAtualizado()});
+    });
+    setTimeout(() => parent.postMessage({tipo: 'painel-lai-info', info: info()}, '*'), 0);
+  }
+
+  // --- tema claro / escuro ---
+  const marcarTema = () => {
+    const atual = document.documentElement.dataset.theme || 'auto';
+    document.querySelectorAll('.tema button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tema === atual)));
+  };
+  document.querySelectorAll('.tema button').forEach((b) => b.addEventListener('click', () => {
+    const t = b.dataset.tema;
+    if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+    try { if (t === 'auto') localStorage.removeItem('painel-lai-tema'); else localStorage.setItem('painel-lai-tema', t); } catch (e) {}
+    marcarTema();
+  }));
+  marcarTema();
+
+  carregar(JSON.parse($('dados').textContent));
+})();
+</script>
+</body>
+</html>

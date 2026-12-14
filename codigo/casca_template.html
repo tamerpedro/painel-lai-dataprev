@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="MSRAI_Label_c3feb43e-95d4-42a1-ae97-85d136991a95_AI_Disclosure" content="Made with AI">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel LAI · Dataprev</title>
+<!-- Fonte da marca (Plus Jakarta Sans). Sem internet, o painel usa Segoe UI ou Roboto. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<script>
+  try { const t = localStorage.getItem('painel-lai-tema'); if (t === 'claro' || t === 'escuro') document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f3f6f9; --panel: #ffffff; --fg: #333333; --muted: #5d6874; --line: #dde4eb;
+    --accent: #0066b3; --accent-2: #009eda; --ok: #76b043; --warn: #fed402; --bad: #faa61a; --bad-text: #b5650a;
+    --neutral: #c3c8cc; --fed: #9aa7b4; --hover: rgba(0,102,179,.06); --shadow: 0 1px 2px rgba(0,40,80,.06);
+    --stripe: linear-gradient(90deg, #0066b3, #009eda 35%, #76b043 65%, #fed402);
+  }
+  :root[data-theme="escuro"] {
+    color-scheme: dark;
+    --bg: #0c1826; --panel: #13243a; --fg: #e9eff5; --muted: #9db0c4; --line: #22374f;
+    --accent: #5cbeec; --accent-2: #4dc5d5; --ok: #8ebe3f; --warn: #ffde40; --bad: #faa61a; --bad-text: #faa61a;
+    --neutral: #4a5f75; --fed: #5d7189; --hover: rgba(92,190,236,.09); --shadow: none;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="claro"]) {
+      color-scheme: dark;
+      --bg: #0c1826; --panel: #13243a; --fg: #e9eff5; --muted: #9db0c4; --line: #22374f;
+      --accent: #5cbeec; --accent-2: #4dc5d5; --ok: #8ebe3f; --warn: #ffde40; --bad: #faa61a; --bad-text: #faa61a;
+      --neutral: #4a5f75; --fed: #5d7189; --hover: rgba(92,190,236,.09); --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 "Plus Jakarta Sans", "Segoe UI", Roboto, system-ui, sans-serif; }
+  .cab { background: var(--bg); }
+  .cab-in { max-width: 1200px; margin: 0 auto; padding: 0 16px; }
+  .topo { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 14px 0 0; }
+  .marca { display: flex; align-items: center; gap: 14px; }
+  .marca img { height: 48px; width: auto; display: block; }
+  .marca .sep { width: 1px; align-self: stretch; background: var(--line); }
+  .marca .nome { font-size: 13px; line-height: 1.3; color: var(--muted); }
+  .marca .nome b { display: block; color: var(--fg); font-size: 15px; font-weight: 600; }
+  .tema { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--panel); }
+  .tema button { font: inherit; font-size: 12px; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; }
+  .tema button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+  :root[data-theme="escuro"] .tema button[aria-pressed="true"] { color: #0c1826; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="claro"]) .tema button[aria-pressed="true"] { color: #0c1826; } }
+  .abas { display: flex; gap: 4px; margin-top: 12px; border-bottom: 1px solid var(--line); position: relative; overflow-x: auto; }
+  .abas::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--stripe); border-radius: 2px; opacity: .9; }
+  .aba { font: inherit; font-size: 14px; font-weight: 600; color: var(--muted); background: transparent; border: 1px solid transparent; border-bottom: 0; border-radius: 10px 10px 0 0; padding: 10px 18px 12px; cursor: pointer; white-space: nowrap; display: flex; flex-direction: column; align-items: flex-start; line-height: 1.25; }
+  .aba small { font-weight: 400; font-size: 12px; }
+  .aba:hover { color: var(--fg); background: var(--hover); }
+  .aba[aria-selected="true"] { color: var(--accent); background: var(--panel); border-color: var(--line); position: relative; z-index: 1; margin-bottom: 3px; }
+  .aba:focus-visible, .tema button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .logo-escura { display: none !important; }
+  :root[data-theme="escuro"] .logo-clara { display: none !important; }
+  :root[data-theme="escuro"] .logo-escura { display: block !important; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="claro"]) .logo-clara { display: none !important; }
+    :root:not([data-theme="claro"]) .logo-escura { display: block !important; }
+  }
+  .painel { display: block; width: 100%; border: 0; min-height: 80vh; background: var(--bg); }
+  .painel[hidden] { display: none; }
+  .carregando { max-width: 1200px; margin: 0 auto; padding: 32px 16px; color: var(--muted); font-size: 14px; }
+  @media (max-width: 600px) { .marca img { height: 40px; } .aba { padding: 8px 12px 10px; } }
+  .acoes { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .btn { font: inherit; font-size: 13px; color: var(--fg); padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btn.prim { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+  :root[data-theme="escuro"] .btn.prim { color: #0c1826; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="claro"]) .btn.prim { color: #0c1826; } }
+  .btn:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .upd { margin-top: 12px; padding: 14px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; font-size: 14px; }
+  .upd p { margin: 0 0 8px; }
+  .upd .lin { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 8px; }
+  .upd select { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--fg); }
+  .upd input[type=file] { font: inherit; font-size: 13px; color: var(--fg); max-width: 100%; }
+  .muted { color: var(--muted); font-size: 13px; }
+  #u-status.erro { color: var(--bad-text); } #u-status.ok { color: var(--ok); }
+  .rodape { max-width: 1200px; margin: 0 auto; padding: 18px 16px 24px; text-align: center; color: var(--fg); font-size: 14px; border-top: 1px solid var(--line); }
+  .sec-upd { max-width: 1200px; margin: 0 auto; padding: 20px 16px 40px; min-height: 60vh; }
+  .sec-upd[hidden] { display: none; }
+  .sec-upd h2 { font-size: 20px; margin: 0 0 12px; }
+  .sec-upd .upd { margin-top: 0; }
+  .sec-upd ol { margin: 0 0 6px; padding-left: 20px; } .sec-upd li { margin: 4px 0; }
+  .sec-upd .nota { margin: 14px 0 0; }
+  .rodape a, .upd a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="cab">
+  <div class="cab-in">
+    <div class="topo">
+      <div class="marca">
+        <img class="logo-clara" alt="Dataprev" src="data:image/png;base64,/*__LOGO_COR__*/">
+        <img class="logo-escura" alt="Dataprev" src="data:image/png;base64,/*__LOGO_BRANCA__*/">
+        <span class="sep"></span>
+        <span class="nome"><b>Painel LAI</b>Lei de Acesso à Informação · dados abertos da CGU</span>
+      </div>
+      <div class="acoes">
+        <button type="button" class="btn" id="b-salvar" title="Baixa uma cópia deste painel com os dados atuais, para guardar ou compartilhar">Salvar painel atualizado</button>
+        <div class="tema" role="group" aria-label="Tema">
+          <button type="button" data-tema="auto">Automático</button>
+          <button type="button" data-tema="claro">Claro</button>
+          <button type="button" data-tema="escuro">Escuro</button>
+        </div>
+      </div>
+    </div>
+    <div class="abas" role="tablist" aria-label="Painéis">
+      <button type="button" class="aba" role="tab" id="aba-respostas" aria-controls="p-dataprev" data-hash="respostas" data-modo="respostas">Pedidos e respostas (IA)<small>Busca e sugestão de resposta</small></button>
+      <button type="button" class="aba" role="tab" id="aba-falabr" aria-controls="p-falabr" data-hash="falabr">FalaBR<small id="s-falabr">Todos os órgãos</small></button>
+      <button type="button" class="aba" role="tab" id="aba-dataprev" aria-controls="p-dataprev" data-hash="dataprev" data-modo="painel">A Dataprev na LAI<small id="s-dataprev">FalaBR + Busca LAI</small></button>
+      <button type="button" class="aba" role="tab" id="aba-atualizar" aria-controls="p-atualizar" data-hash="atualizar">Atualizar dados<small>Arquivos da CGU</small></button>
+    </div>
+  </div>
+</div>
+<p class="carregando" id="carregando" role="status" hidden>Carregando o painel…</p>
+<iframe class="painel" id="p-dataprev" role="tabpanel" title="A Dataprev na LAI" hidden></iframe>
+<iframe class="painel" id="p-falabr" role="tabpanel" aria-labelledby="aba-falabr" title="FalaBR" hidden></iframe>
+<section class="sec-upd" id="p-atualizar" role="tabpanel" aria-labelledby="aba-atualizar" data-pronto="1" hidden>
+  <h2>Atualizar dados</h2>
+  <div class="upd">
+    <ol>
+      <li>Escolha o ano e baixe no site da CGU os três arquivos: <span id="u-links"></span></li>
+      <li>Selecione os arquivos aqui, <b>todos de uma vez</b>, e clique em <b>Processar</b>.</li>
+      <li>Clique em <b>Salvar painel atualizado</b> (no topo da página) para guardar e compartilhar a nova versão.</li>
+    </ol>
+    <div class="lin"><label class="muted">Ano <select id="u-ano"></select></label></div>
+    <div class="lin">
+      <input type="file" id="u-file" accept=".zip" multiple aria-label="Arquivos ZIP da CGU">
+      <button type="button" class="btn prim" id="u-go" disabled>Processar</button>
+    </div>
+    <p class="muted" id="u-status" role="status" aria-live="polite" style="margin:8px 0 0"></p>
+    <p class="muted nota">O arquivo de <b>pedidos</b> atualiza as abas FalaBR e A Dataprev na LAI; os de <b>recursos</b> e da <b>Busca LAI</b> atualizam a Dataprev e a base de respostas da IA. Sem algum deles, essa parte mantém os dados anteriores. Tudo é processado neste computador; nada é enviado.</p>
+  </div>
+</section>
+<footer class="rodape">Elaborado por: <a href="mailto:pedro.tamer@dataprev.gov.br">pedro.tamer@dataprev.gov.br</a><span class="muted"> · Painel LAI · Dataprev · dados abertos da CGU</span></footer>
+<script type="application/json" id="info">/*__INFO__*/</script>
+/*__FONTES__*/
+<script>
+(() => {
+  // Cópia intacta desta página (com as fontes dos painéis), para "Salvar painel atualizado".
+  const PRISTINE = '<!doctype html>\n' + document.documentElement.outerHTML.replace(/^<html([^>]*?) data-theme="[^"]*"/, '<html$1');
+  const $ = (id) => document.getElementById(id);
+  const raiz = document.documentElement;
+  const abas = [...document.querySelectorAll('.aba')];
+  const painelDe = (a) => $(a.getAttribute('aria-controls'));
+  const paineis = [...new Set(abas.map(painelDe))];
+  let info = JSON.parse($('info').textContent);
+
+  // --- rótulos das abas: o ano vem sempre dos dados ---
+  function rotulos() {
+    if (info.falabr && info.falabr.ano) $('s-falabr').textContent = `${info.falabr.ano} · todos os órgãos`;
+    if (info.dataprev && info.dataprev.anos) $('s-dataprev').textContent = `${info.dataprev.anos[0]}–${info.dataprev.anos[1]} · FalaBR + Busca LAI`;
+  }
+  rotulos();
+
+  // --- tema: um controle só, aplicado à página e aos painéis ---
+  const temaAtual = () => raiz.dataset.theme || 'auto';
+  const enviar = (p, m) => { try { p.contentWindow && p.contentWindow.postMessage(m, '*'); } catch (e) {} };
+  function setTema(t) {
+    if (t === 'auto') delete raiz.dataset.theme; else raiz.dataset.theme = t;
+    try { if (t === 'auto') localStorage.removeItem('painel-lai-tema'); else localStorage.setItem('painel-lai-tema', t); } catch (e) {}
+    document.querySelectorAll('.tema button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tema === t)));
+    paineis.forEach((p) => enviar(p, {tipo: 'painel-lai-tema', tema: temaAtual()}));
+  }
+  document.querySelectorAll('.tema button').forEach((b) => b.addEventListener('click', () => setTema(b.dataset.tema)));
+  setTema(temaAtual());
+
+  // --- carregamento sob demanda de cada painel ---
+  const carregando = $('carregando');
+  const decodificar = (t) => t.replace(/@@LT-E@@/g, '</').replace(/@@LT-S@@/g, '<').replace(/@@LT-C@@/g, '<' + '!--');
+  // (sem as sequências literais de comentário e de abertura de script, que confundem o parser de HTML dentro de <script>)
+  const RX_COM = new RegExp('<' + '!--', 'g'), RX_SCR = new RegExp('<(' + 'script)', 'gi');
+  const codificar = (t) => t.replace(RX_COM, '@@LT-C@@').replace(/<\//g, '@@LT-E@@').replace(RX_SCR, '@@LT-S@@$1');
+  const esperando = new Map();
+  function carregar(p) {
+    if (p.tagName !== 'IFRAME' || p.dataset.carregado) return;
+    p.dataset.carregado = '1';
+    const fonte = $('src-' + p.id);
+    p.srcdoc = decodificar(fonte.textContent).replace('@@TEMA@@', temaAtual());
+    fonte.remove();
+  }
+  const garantir = (p) => new Promise((ok) => { carregar(p); if (p.dataset.pronto) ok(); else esperando.set(p, [...(esperando.get(p) || []), ok]); });
+  function pronto(p) {
+    p.dataset.pronto = '1';
+    enviar(p, {tipo: 'painel-lai-tema', tema: temaAtual()});
+    if (p.dataset.modo) enviar(p, {tipo: 'painel-lai-modo', modo: p.dataset.modo});
+    if (!p.hidden) carregando.hidden = true;
+    (esperando.get(p) || []).forEach((f) => f()); esperando.delete(p);
+  }
+
+  // --- pedidos com resposta (atualizar, html) ---
+  let seq = 0; const pend = new Map();
+  const pedir = (p, m) => new Promise((ok) => { const id = ++seq; pend.set(id, ok); enviar(p, Object.assign({id}, m)); });
+
+  window.addEventListener('message', (e) => {
+    const p = paineis.find((x) => x.contentWindow === e.source);
+    const m = e.data;
+    if (!p || !m || typeof m.tipo !== 'string') return;
+    if (m.id && pend.has(m.id)) { pend.get(m.id)(m); pend.delete(m.id); return; }
+    if (m.tipo === 'painel-lai-pronto') pronto(p);
+    else if (m.tipo === 'painel-lai-altura' && m.h > 0) p.style.height = Math.ceil(m.h) + 'px';
+    else if (m.tipo === 'painel-lai-info' && m.info) { info[m.info.painel] = Object.assign({}, info[m.info.painel], m.info); rotulos(); }
+    else if (m.tipo === 'painel-lai-progresso') st(m.texto);
+    else if (m.tipo === 'painel-lai-rolar') window.scrollTo({top: p.offsetTop + m.y - 12, behavior: 'smooth'});
+    else if (m.tipo === 'painel-lai-ir') { const i = abas.findIndex((a) => a.dataset.hash === m.hash); if (i >= 0) abrir(i, false, m.alvo); }
+  });
+
+  // --- abas: #respostas, #falabr, #dataprev ---
+  function abrir(i, foco, alvo) {
+    const a = abas[i], p = painelDe(a);
+    abas.forEach((x, j) => { x.setAttribute('aria-selected', String(i === j)); x.tabIndex = i === j ? 0 : -1; });
+    paineis.forEach((x) => { x.hidden = x !== p; });
+    p.setAttribute('aria-labelledby', a.id);
+    if (a.dataset.modo) { p.dataset.modo = a.dataset.modo; if (p.dataset.pronto) enviar(p, {tipo: 'painel-lai-modo', modo: a.dataset.modo, alvo}); }
+    carregar(p);
+    carregando.hidden = !!p.dataset.pronto;
+    if (foco) a.focus();
+    if (!alvo) window.scrollTo({top: 0});
+    const h = '#' + a.dataset.hash;
+    if (location.hash !== h) history.replaceState(null, '', h);
+  }
+  abas.forEach((a, i) => {
+    a.addEventListener('click', () => abrir(i));
+    a.addEventListener('keydown', (e) => {
+      const k = {ArrowRight: 1, ArrowLeft: -1}[e.key];
+      if (k) { e.preventDefault(); abrir((i + k + abas.length) % abas.length, true); }
+      else if (e.key === 'Home') { e.preventDefault(); abrir(0, true); }
+      else if (e.key === 'End') { e.preventDefault(); abrir(abas.length - 1, true); }
+    });
+  });
+  const porHash = () => Math.max(0, abas.findIndex((a) => '#' + a.dataset.hash === location.hash));
+  window.addEventListener('hashchange', () => abrir(porHash()));
+  abrir(porHash());
+
+  // --- Atualizar dados (vale para todas as abas) ---
+  const BASE = 'https://dadosabertos-download.cgu.gov.br/FalaBR/';
+  const st = (t, cls = '') => { $('u-status').textContent = t; $('u-status').className = cls || 'muted'; };
+  const dbr = (iso) => (iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : '?');
+  (() => {
+    const atual = new Date().getFullYear(), ini = (info.dataprev && info.dataprev.anos && info.dataprev.anos[0]) || 2012;
+    for (let a = atual; a >= ini; a--) $('u-ano').append(new Option(a, a));
+  })();
+  function links() {
+    const a = $('u-ano').value;
+    const lk = (rel, t) => Object.assign(document.createElement('a'), {href: BASE + rel, textContent: t, target: '_blank', rel: 'noopener'});
+    $('u-links').replaceChildren(lk(`Arquivos_FalaBR/Pedidos_csv_${a}.zip`, 'pedidos'), ', ', lk(`Arquivos_FalaBR/Recursos_Reclamacoes_csv_${a}.zip`, 'recursos'), ' e ', lk(`Arquivos_FalaBR_Filtrado/Arquivos_csv_${a}.zip`, 'Busca LAI'), ` de ${a}.`);
+  }
+  $('u-ano').addEventListener('change', links); links();
+  $('u-file').addEventListener('change', () => { $('u-go').disabled = !$('u-file').files.length; });
+  $('u-go').addEventListener('click', async () => {
+    const arquivos = [...$('u-file').files];
+    $('u-go').disabled = true;
+    const t0 = performance.now();
+    try {
+      const pD = $('p-dataprev'), pF = $('p-falabr');
+      st('Abrindo o painel da Dataprev…'); await garantir(pD);
+      const r = await pedir(pD, {tipo: 'painel-lai-atualizar', arquivos});
+      if (!r.ok) throw new Error(r.erro);
+      pD.dataset.atualizado = '1'; info.dataprev = Object.assign({}, info.dataprev, r.info);
+      let extra = '';
+      const anoF = (info.falabr && info.falabr.ano) || 0;
+      if (r.idxPedidos != null && r.ano >= anoF) {
+        st('Atualizando a aba FalaBR…'); await garantir(pF);
+        const r2 = await pedir(pF, {tipo: 'painel-lai-atualizar', arquivo: arquivos[r.idxPedidos]});
+        if (!r2.ok) throw new Error('FalaBR: ' + r2.erro);
+        pF.dataset.atualizado = '1'; info.falabr = Object.assign({}, info.falabr, r2.info);
+        extra = ` A aba FalaBR passou a mostrar ${r2.ano}.`;
+      } else extra = ` A aba FalaBR continua em ${anoF} (o arquivo é de um ano anterior).`;
+      rotulos();
+      const falta = (r.falta || []).map((k) => (k === 'busca' ? 'Busca LAI' : 'recursos'));
+      st(`Pronto em ${Math.round((performance.now() - t0) / 1000)} s: ${r.ano} atualizado, dados até ${dbr(r.ref)}.${extra}` +
+        (falta.length ? ` Sem o arquivo de ${falta.join(' e ')}, essa parte manteve os dados anteriores.` : '') + ' Clique em "Salvar painel atualizado" para guardar e compartilhar.', 'ok');
+      $('b-salvar').classList.add('prim');
+    } catch (e) { st('Não foi possível atualizar: ' + ((e && e.message) || e), 'erro'); }
+    finally { $('u-go').disabled = !$('u-file').files.length; }
+  });
+
+  // --- Salvar painel atualizado: grava o arquivo unificado inteiro ---
+  const trocar = (html, ini, novo) => { const a = html.indexOf(ini); const b = html.indexOf('</' + 'script>', a); return html.slice(0, a + ini.length) + novo + html.slice(b); };
+  const normalizar = (h) => h.replace(/^(<!doctype html>\s*<html[^>]*?) data-embutido=""/i, '$1').replace(/tema\('[^']*'\); \/\/ tema inicial/, "tema('@@TEMA@@'); // tema inicial");
+  async function htmlUnificado() {
+    let html = PRISTINE;
+    for (const p of paineis) if (p.dataset.atualizado) {
+      const r = await pedir(p, {tipo: 'painel-lai-html'});
+      html = trocar(html, `<scr` + `ipt type="text/plain" id="src-${p.id}">`, codificar(normalizar(r.html)));
+    }
+    return trocar(html, '<scr' + 'ipt type="application/json" id="info">', JSON.stringify(info).replace(/</g, '\\u003c'));
+  }
+  $('b-salvar').addEventListener('click', async () => {
+    $('b-salvar').disabled = true;
+    try {
+      const blob = new Blob([await htmlUnificado()], {type: 'text/html'});
+      const a = Object.assign(document.createElement('a'), {href: URL.createObjectURL(blob), download: `painel_lai_dataprev_${(info.dataprev && info.dataprev.ref) || new Date().toISOString().slice(0, 10)}.html`});
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } finally { $('b-salvar').disabled = false; }
+  });
+  window.Casca = {htmlUnificado, info: () => info, abrir};
+})();
+</script>
+</body>
+</html>

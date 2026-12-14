@@ -1,0 +1,21 @@
+# Segredos: a chave da IA e a senha NUNCA vão para o repositório
+.streamlit/secrets.toml
+.env
+*.key
+
+# Dados brutos baixados da CGU (grandes; o repositório guarda só os JSON processados)
+cache_cgu/
+codigo/cache_cgu/
+*.zip
+
+# Gerados a partir dos JSON (o app gera na primeira abertura; ver lai/preparar.py)
+codigo/dados_v2.json
+painel_lai_*.html
+
+# Sobras locais
+codigo/painel_claude/
+__pycache__/
+*.pyc
+
+# Configuração local do Claude Code
+.claude/

@@ -1,0 +1,53 @@
+name: Atualizar dados da CGU
+
+on:
+  schedule:
+    - cron: "0 9 * * 1"   # toda segunda-feira, 06:00 (Brasília)
+  workflow_dispatch:
+    inputs:
+      ano:
+        description: "Ano a reprocessar (vazio = ano corrente; em jan/fev também o anterior)"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: atualizar-dados
+  cancel-in-progress: false
+
+jobs:
+  atualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Definir os anos
+        id: anos
+        env:
+          ANO_INFORMADO: ${{ inputs.ano }}
+        run: |
+          if [ -n "$ANO_INFORMADO" ]; then
+            ANOS="$ANO_INFORMADO"
+          else
+            ANO=$(TZ=America/Sao_Paulo date +%Y); MES=$(TZ=America/Sao_Paulo date +%-m)
+            ANOS="$ANO"; if [ "$MES" -le 2 ]; then ANOS="$((ANO-1)) $ANO"; fi
+          fi
+          echo "anos=$ANOS" >> "$GITHUB_OUTPUT"
+      - name: Baixar e processar (Dataprev 2012+ e FalaBR)
+        run: |
+          python codigo/processar_v2.py ${{ steps.anos.outputs.anos }}
+          for a in ${{ steps.anos.outputs.anos }}; do python codigo/agregar_falabr.py "$a"; done
+      - name: Conferir se os painéis são gerados
+        run: python -m lai.preparar
+      - name: Gravar no repositório
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add codigo/v2_anos codigo/dados_[0-9][0-9][0-9][0-9].json
+          if git diff --cached --quiet; then echo "Sem mudanças nos dados."; exit 0; fi
+          git commit -m "Atualiza dados da CGU (${{ steps.anos.outputs.anos }})"
+          git push

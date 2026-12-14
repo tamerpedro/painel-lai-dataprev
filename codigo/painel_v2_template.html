@@ -1,0 +1,729 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dataprev na LAI — Painel V2</title>
+<!-- Fonte da marca (Plus Jakarta Sans). Sem internet, o painel usa Segoe UI ou Roboto. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>
+  try { const t = localStorage.getItem('painel-lai-tema'); if (t === 'claro' || t === 'escuro') document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f3f6f9; --panel: #ffffff; --fg: #333333; --muted: #5d6874; --line: #dde4eb;
+    --accent: #0066b3; --accent-2: #009eda; --ok: #76b043; --warn: #fed402; --bad: #faa61a; --bad-text: #b5650a;
+    --neutral: #c3c8cc; --fed: #9aa7b4; --hover: rgba(0,102,179,.06); --shadow: 0 1px 2px rgba(0,40,80,.06);
+    --stripe: linear-gradient(90deg, #0066b3, #009eda 35%, #76b043 65%, #fed402);
+  }
+  :root[data-theme="escuro"] {
+    color-scheme: dark;
+    --bg: #0c1826; --panel: #13243a; --fg: #e9eff5; --muted: #9db0c4; --line: #22374f;
+    --accent: #5cbeec; --accent-2: #4dc5d5; --ok: #8ebe3f; --warn: #ffde40; --bad: #faa61a; --bad-text: #faa61a;
+    --neutral: #4a5f75; --fed: #5d7189; --hover: rgba(92,190,236,.09); --shadow: none;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="claro"]) {
+      color-scheme: dark;
+      --bg: #0c1826; --panel: #13243a; --fg: #e9eff5; --muted: #9db0c4; --line: #22374f;
+      --accent: #5cbeec; --accent-2: #4dc5d5; --ok: #8ebe3f; --warn: #ffde40; --bad: #faa61a; --bad-text: #faa61a;
+      --neutral: #4a5f75; --fed: #5d7189; --hover: rgba(92,190,236,.09); --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 "Plus Jakarta Sans", "Segoe UI", Roboto, system-ui, sans-serif; }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 0 16px 48px; display: flex; flex-direction: column; gap: 20px; }
+  .topo { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 18px 0 14px; border-bottom: 1px solid var(--line); position: relative; }
+  .topo::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: var(--stripe); border-radius: 2px; }
+  .marca { display: flex; align-items: center; gap: 14px; }
+  .marca img { height: 56px; width: auto; display: block; }
+  .marca .sep { width: 1px; align-self: stretch; background: var(--line); }
+  .marca .nome { font-size: 13px; line-height: 1.3; color: var(--muted); }
+  .marca .nome b { display: block; color: var(--fg); font-size: 15px; font-weight: 600; }
+  .logo-escura { display: none !important; }
+  :root[data-theme="escuro"] .logo-clara { display: none !important; }
+  :root[data-theme="escuro"] .logo-escura { display: block !important; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="claro"]) .logo-clara { display: none !important; }
+    :root:not([data-theme="claro"]) .logo-escura { display: block !important; }
+  }
+  .tema { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: var(--panel); }
+  .tema button { font: inherit; font-size: 12px; border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; }
+  .tema button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+  :root[data-theme="escuro"] .tema button[aria-pressed="true"], :root[data-theme="escuro"] .btn.prim { color: #0c1826; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="claro"]) .tema button[aria-pressed="true"], :root:not([data-theme="claro"]) .btn.prim { color: #0c1826; } }
+  h1 { font: 700 28px/1.2 "Plus Jakarta Sans", "Segoe UI", Roboto, sans-serif; margin: 0; letter-spacing: -0.01em; }
+  h1 .dest { color: var(--accent); }
+  h2 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+  h2.secao { font-size: 19px; margin: 12px 0 0; }
+  .lede { margin: 8px 0 0; max-width: 78ch; font-size: 16px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+  .filtros label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); flex: 1 1 160px; min-width: 140px; }
+  .filtros label.largo { flex: 3 1 300px; }
+  select, input[type=search], .btn, input[type=file] { font: inherit; font-size: 13px; color: var(--fg); }
+  select, input[type=search] { width: 100%; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+  .btn { padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btn.prim { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  a { color: var(--accent); }
+  select:focus-visible, input:focus-visible, .btn:focus-visible, .tema button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; min-width: 0; box-shadow: var(--shadow); }
+  .kpi { border-top: 3px solid var(--accent); }
+  .kpi .v { display: block; font: 700 26px/1.15 "Plus Jakarta Sans", "Segoe UI", Roboto, sans-serif; color: var(--accent); font-variant-numeric: tabular-nums; margin: 4px 0 2px; }
+  .kpi .cmp { font-size: 12px; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 12px; }
+  .full { grid-column: 1 / -1; }
+  .bars { display: flex; flex-direction: column; gap: 6px; }
+  .bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; font-size: 13px; }
+  .bar .l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar .n { font-variant-numeric: tabular-nums; color: var(--muted); text-align: right; }
+  .bar .track { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: var(--hover); overflow: hidden; }
+  .bar .fill { height: 100%; border-radius: 4px; }
+  .cols { display: flex; align-items: flex-end; gap: 6px; height: 200px; padding-top: 18px; }
+  .col { flex: 1 1 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; cursor: pointer; border-radius: 4px; }
+  .col:hover, .col:focus-visible { background: var(--hover); outline: none; }
+  .col .c { width: 70%; max-width: 46px; background: var(--accent); border-radius: 4px 4px 0 0; min-height: 1px; }
+  .col.off .c { opacity: .35; }
+  .col .t { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; margin-bottom: 2px; white-space: nowrap; }
+  .col .x { font-size: 11px; color: var(--muted); margin-top: 4px; white-space: nowrap; }
+  .col.nocl { cursor: default; } .col.nocl:hover { background: none; }
+  .tablewrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted); font-weight: 600; }
+  thead tr.g th { border-bottom: 0; padding-bottom: 0; text-align: center; }
+  tbody tr.clic { cursor: pointer; } tbody tr.clic:hover { background: var(--hover); }
+  tbody tr.on { font-weight: 700; }
+  td.fed { color: var(--muted); }
+  .pior { color: var(--bad-text); font-weight: 600; }
+  .stack { display: flex; height: 22px; border-radius: 4px; overflow: hidden; background: var(--hover); }
+  .stack span { display: block; height: 100%; }
+  .funil { display: grid; grid-template-columns: minmax(110px, 160px) 1fr 44px; gap: 8px 12px; align-items: center; font-size: 13px; }
+  .funil .q { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .matriz td.cel { cursor: pointer; border-radius: 0; }
+  .matriz td.cel:hover, .matriz td.cel:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .matriz td.zero { color: var(--muted); }
+  .matriz tfoot td { font-weight: 700; border-bottom: 0; }
+  .matriz td.sel { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .chip { display: inline-flex; gap: 8px; align-items: center; background: var(--hover); border: 1px solid var(--line); border-radius: 999px; padding: 2px 4px 2px 12px; font-size: 13px; color: var(--fg); }
+  .chip button { font: inherit; font-size: 12px; border: 0; border-radius: 999px; background: var(--panel); color: var(--accent); padding: 2px 10px; cursor: pointer; }
+  .leg { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin-top: 10px; }
+  .leg i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .lista { display: flex; flex-direction: column; gap: 8px; }
+  .ped { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  .ped > summary { list-style: none; cursor: pointer; padding: 10px 14px; display: grid; grid-template-columns: auto 1fr auto; gap: 4px 12px; align-items: baseline; }
+  .ped > summary::-webkit-details-marker { display: none; }
+  .ped > summary .d { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .ped > summary .r { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+  .ped[open] > summary { border-bottom: 1px solid var(--line); }
+  .ped .corpo { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 12px; font-size: 14px; }
+  .ped .corpo h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 4px; }
+  .ped .txt { white-space: pre-line; overflow-wrap: anywhere; max-height: 22em; overflow-y: auto; }
+  .ped .rec { border-left: 3px solid var(--accent-2); padding-left: 10px; }
+  .selo { font-size: 12px; padding: 1px 8px; border-radius: 999px; white-space: nowrap; border: 1px solid var(--line); }
+  .selo.conc { background: color-mix(in srgb, var(--ok) 22%, transparent); }
+  .selo.parc { background: color-mix(in srgb, var(--warn) 30%, transparent); }
+  .selo.neg { background: color-mix(in srgb, var(--bad) 28%, transparent); }
+  .selo.recs { border-color: var(--accent-2); }
+  details.doc summary { cursor: pointer; font-weight: 600; }
+  details.doc ul { padding-left: 1.2em; line-height: 1.6; }
+  .upd-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 8px; }
+  #status.erro { color: var(--bad-text); } #status.ok { color: var(--ok); }
+  input[type=file] { max-width: 100%; }
+  .autoria { margin: 2px 0 0; }
+  .rodape { text-align: center; padding-top: 12px; border-top: 1px solid var(--line); }
+  :root[data-modo="respostas"] .so-painel, :root[data-modo="painel"] .so-respostas { display: none !important; }
+  :root[data-embutido] #atualizar, :root[data-embutido] .autoria, :root[data-embutido] .rodape { display: none !important; }
+  textarea { font: inherit; font-size: 14px; color: var(--fg); width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); resize: vertical; }
+  textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .ia { border-top: 3px solid var(--accent); display: flex; flex-direction: column; gap: 10px; }
+  .ia .ciente { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); font-size: 14px; cursor: pointer; }
+  .ia .ciente input { margin-top: 3px; width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
+  .ia .lin { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .ia .cont { margin-left: auto; font-size: 12px; color: var(--muted); }
+  #ia-status.erro { color: var(--bad-text); }
+  .ia-saida { border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .ia-saida[hidden] { display: none; }
+  .ia-saida h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0; }
+  .ia-texto { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14.5px; line-height: 1.6; }
+  .ia-texto a.cit { font-size: 12px; font-weight: 600; text-decoration: none; background: var(--hover); border-radius: 4px; padding: 0 4px; }
+  .ia-notas-box { border-left: 3px solid var(--warn, #f1c40f); padding: 4px 0 4px 12px; }
+  .ia-notas-box[hidden] { display: none; }
+  .ia-notas-box h3 .muted { text-transform: none; font-weight: 400; letter-spacing: 0; }
+  .ia-notas { font-size: 13.5px; }
+  .ia-refs { margin: 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+  .ia-refs li { border-left: 3px solid var(--line); padding: 2px 0 2px 10px; }
+  .ia-refs li.citada { border-left-color: var(--accent); }
+  .ia-refs li.alvo { background: var(--hover); }
+  .ia-refs .tag { font-weight: 700; margin-right: 6px; }
+  .ia-aviso { font-size: 12px; color: var(--bad-text); }
+  dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--fg); max-width: 520px; width: calc(100% - 32px); padding: 20px; }
+  dialog::backdrop { background: rgba(0,0,0,.45); }
+  dialog input[type=password], dialog input[type=text] { font: inherit; font-size: 14px; width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); }
+  .vazio { color: var(--muted); font-size: 13px; padding: 8px 0; }
+  @media (max-width: 600px) { .ped > summary { grid-template-columns: 1fr; } .funil { grid-template-columns: 1fr 44px; } .funil .nm { grid-column: 1 / -1; margin-bottom: -6px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topo">
+    <div class="marca">
+      <img class="logo-clara" alt="Dataprev" src="data:image/png;base64,/*__LOGO_COR__*/">
+      <img class="logo-escura" alt="Dataprev" src="data:image/png;base64,/*__LOGO_BRANCA__*/">
+      <span class="sep"></span>
+      <span class="nome"><b>Painel LAI · V2</b>FalaBR + Busca LAI (InformaBR)</span>
+    </div>
+    <div class="tema" role="group" aria-label="Tema">
+      <button type="button" data-tema="auto">Automático</button>
+      <button type="button" data-tema="claro">Claro</button>
+      <button type="button" data-tema="escuro">Escuro</button>
+    </div>
+  </div>
+
+  <header class="so-painel">
+    <h1>A <span class="dest">Dataprev</span> na Lei de Acesso à Informação</h1>
+    <p class="lede" id="lede"></p>
+    <p class="muted" id="fonte"></p>
+    <p class="muted autoria">Elaborado por: <a href="mailto:pedro.tamer@dataprev.gov.br">pedro.tamer@dataprev.gov.br</a></p>
+  </header>
+
+  <div class="filtros so-painel">
+    <label>Período<select id="f-ano"></select></label>
+  </div>
+
+  <div class="so-painel">
+  <div class="kpis" id="kpis"></div>
+
+  <div class="grid">
+    <div class="card full">
+      <h2 id="t-serie">Pedidos à Dataprev por ano</h2>
+      <div class="cols" id="serie"></div>
+      <p class="muted" id="serie-nota"></p>
+    </div>
+    <div class="card full">
+      <h2>Dataprev comparada ao conjunto do Poder Executivo federal</h2>
+      <div class="tablewrap"><table id="tab-anos"></table></div>
+      <p class="muted">Clique num ano para filtrar o painel. Em destaque, os indicadores em que a Dataprev ficou pior que a média federal.</p>
+    </div>
+    <div class="card"><h2>Decisão dos pedidos</h2><div class="bars" id="g-dec"></div></div>
+    <div class="card"><h2>Motivos de negativa ou de acesso parcial</h2><div class="bars" id="g-espec"></div></div>
+    <div class="card"><h2>Assuntos mais pedidos</h2><div class="bars" id="g-assunto"></div></div>
+    <div class="card"><h2>Quem pede</h2><div class="bars" id="g-tipo"></div></div>
+  </div>
+
+  <h2 class="secao">Recursos por instância</h2>
+  <div class="grid">
+    <div class="card full">
+      <h2 id="m-tit">Pedidos por decisão e número de recursos</h2>
+      <div class="filtros" style="margin-bottom:10px">
+        <label>Linhas<select id="m-lin"><option value="dec">Decisão do pedido</option><option value="res">Resultado do último recurso</option></select></label>
+        <label>Colunas<select id="m-col"><option value="num">Número de recursos</option><option value="inst">Última instância alcançada</option></select></label>
+      </div>
+      <div class="tablewrap"><table id="matriz" class="matriz"></table></div>
+      <p class="muted" id="matriz-nota"></p>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="card full">
+      <h2>Funil de recursos: quantos chegam a cada instância e como foram decididos</h2>
+      <div class="funil" id="funil"></div>
+      <div class="leg" id="funil-leg"></div>
+      <p class="muted" id="funil-nota"></p>
+    </div>
+    <div class="card"><h2>Por que o cidadão recorreu</h2><div class="bars" id="g-rectipo"></div></div>
+    <div class="card"><h2>Recursos por ano</h2><div class="cols" id="g-recano" style="height:170px"></div></div>
+  </div>
+  </div>
+
+  <div class="so-respostas">
+  <h2 class="secao">Sugestão de resposta com IA</h2>
+  <section class="card ia" id="ia">
+    <p class="muted" style="margin:0">Cole um novo pedido de acesso à informação. A IA consulta a legislação e as respostas anteriores da Dataprev que <b>não geraram recurso</b>, e sugere uma resposta citando as referências usadas. <span id="ia-base"></span></p>
+    <textarea id="ia-pedido" rows="7" maxlength="4000" placeholder="Cole aqui o texto do pedido recebido…"></textarea>
+    <label class="ciente"><input type="checkbox" id="ia-ciente"><span><b>A IA pode cometer erros.</b> Estou ciente de que sou responsável por revisar a sugestão e pela versão final da resposta enviada ao cidadão.</span></label>
+    <div class="lin">
+      <button type="button" class="btn prim" id="ia-gerar" disabled>Gerar sugestão</button>
+      <button type="button" class="btn" id="ia-config">Configurar IA</button>
+      <span id="ia-status" class="muted" role="status" aria-live="polite"></span>
+      <span class="cont" id="ia-cont">0 / 4.000</span>
+    </div>
+    <div class="ia-saida" id="ia-saida" hidden>
+      <h3>Sugestão de resposta (rascunho)</h3>
+      <div class="ia-texto" id="ia-texto"></div>
+      <div class="ia-notas-box" id="ia-notas-box" hidden>
+        <h3>Notas para o respondente <span class="muted">(não vão para o cidadão)</span></h3>
+        <div class="ia-texto ia-notas" id="ia-notas"></div>
+      </div>
+      <p class="ia-aviso" id="ia-aviso-ref" hidden></p>
+      <div class="lin">
+        <button type="button" class="btn" id="ia-copiar">Copiar texto</button>
+        <button type="button" class="btn" id="ia-word">Exportar para Word</button>
+      </div>
+      <h3>Referências</h3>
+      <ol class="ia-refs" id="ia-refs"></ol>
+      <p class="ia-aviso">Rascunho gerado com IA. A IA pode cometer erros: o respondente é responsável pela revisão e pela versão final da resposta.</p>
+    </div>
+    <dialog id="ia-dlg">
+      <form method="dialog" style="display:flex;flex-direction:column;gap:12px;margin:0">
+        <h2 style="margin:0">Configurar IA</h2>
+        <p class="muted" style="margin:0">Serviço: AWS Bedrock (São Paulo), modelo <b id="ia-modelo"></b>. Cole a sua chave de API. Ela fica só neste navegador: nunca é gravada no arquivo do painel nem enviada a outro lugar além do serviço de IA.</p>
+        <input type="password" id="ia-chave" autocomplete="off" spellcheck="false" placeholder="Chave de API do Bedrock" aria-label="Chave de API">
+        <label class="muted" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="ia-lembrar"> Lembrar neste computador (não marque em computador compartilhado)</label>
+        <p class="muted" id="ia-chave-st" style="margin:0"></p>
+        <div class="lin">
+          <button type="submit" class="btn prim" value="salvar">Salvar</button>
+          <button type="submit" class="btn" value="esquecer">Esquecer chave</button>
+          <button type="submit" class="btn" value="cancelar">Cancelar</button>
+        </div>
+      </form>
+    </dialog>
+  </section>
+
+  <h2 class="secao">Pedidos e respostas da Dataprev</h2>
+  <p class="muted" id="ped-nota"></p>
+  <div class="filtros">
+    <label class="largo">Buscar no texto do pedido ou da resposta<input type="search" id="p-busca" placeholder="ex.: CNIS, contrato, salário, INSS"></label>
+    <label>Ano<select id="p-ano"></select></label>
+    <label>Decisão<select id="p-dec"></select></label>
+    <label>Assunto<select id="p-ass"></select></label>
+    <label>Recursos<select id="p-rec"><option value="">Todos</option><option value="com">Só com recurso</option></select></label>
+  </div>
+  <p class="muted" id="p-cont"></p>
+  <div class="lista" id="p-lista"></div>
+  <div><button type="button" class="btn" id="p-mais" hidden>Mostrar mais</button></div>
+  </div>
+
+  <section class="card" id="atualizar">
+    <h2>Atualizar dados</h2>
+    <p class="muted" style="margin:0">O painel funciona sem internet e sem login. Para atualizar um ano, baixe os três arquivos desse ano no site da CGU e escolha-os aqui de uma vez. O processamento é feito no seu computador; nada é enviado.</p>
+    <div class="upd-row">
+      <label class="muted">Ano <select id="u-ano" style="width:auto"></select></label>
+      <span class="muted" id="u-links"></span>
+    </div>
+    <div class="upd-row">
+      <input type="file" id="u-file" accept=".zip" multiple>
+      <button type="button" class="btn prim" id="u-go" disabled>Processar</button>
+      <button type="button" class="btn" id="u-salvar" disabled>Salvar painel atualizado</button>
+    </div>
+    <p id="status" class="muted" role="status" aria-live="polite"></p>
+  </section>
+
+  <details class="doc card">
+    <summary>Fontes, definições e limitações</summary>
+    <ul>
+      <li><b>FalaBR, pedidos</b>: todos os pedidos LAI registrados no FalaBR, com decisão, prazos, assunto e tipo de solicitante, sem o texto.</li>
+      <li><b>FalaBR, recursos</b>: todos os recursos e reclamações, com instância (Primeira, Segunda, CGU, CMRI) e resultado.</li>
+      <li><b>Busca LAI</b> (InformaBR/BuscaLAI): os pedidos que a CGU publica com o texto do pedido, da resposta, os anexos e os recursos. Nem todo pedido é publicado (pedidos com dados pessoais, por exemplo, ficam de fora), por isso a lista de textos tem menos pedidos que os totais.</li>
+      <li><b>Percentuais de decisão</b> (concedido, parcial, negado) são calculados sobre os pedidos que já têm decisão.</li>
+      <li><b>Tempo médio</b>: dias corridos entre o registro e a resposta. <b>No prazo</b>: resposta até a data-limite, considerando prorrogação.</li>
+      <li><b>Média federal</b>: todos os pedidos da esfera federal no mesmo ano, Dataprev incluída.</li>
+      <li>Um pedido pode gerar vários recursos (um por instância), por isso o funil conta recursos, não pedidos.</li>
+      <li>Nenhum dado do solicitante é exibido além do tipo (pessoa física ou jurídica).</li>
+    </ul>
+    <p class="muted" id="meta"></p>
+  </details>
+  <footer class="muted rodape">Painel LAI · Dataprev — elaborado por <a href="mailto:pedro.tamer@dataprev.gov.br">pedro.tamer@dataprev.gov.br</a></footer>
+</div>
+
+<script id="dados" type="application/json">/*__DADOS__*/</script>
+<script id="legislacao" type="application/json">/*__LEGISLACAO__*/</script>
+<script>/*__ATUALIZADOR__*/</script>
+<!-- O módulo de IA vem ANTES do script principal: o principal guarda a fonte da página (FONTE) para salvar, e o que estiver depois dele ficaria de fora. -->
+<script>/*__IA__*/</script>
+<script>
+(() => {
+  if (typeof window.FBUpd2 === 'undefined' || /^\s*\/\*__DADOS__\*\/\s*$/.test(document.getElementById('dados').textContent)) {
+    document.body.innerHTML = '<div style="max-width:640px;margin:15vh auto;padding:24px;font:16px/1.5 system-ui,sans-serif;text-align:center">' +
+      '<h1 style="font-size:22px">Este é o modelo do painel, sem dados</h1><p>Para ver ou compartilhar o painel, abra o arquivo <b>painel_lai_dataprev_v2.html</b>.</p>' +
+      '<p style="color:#5d6874;font-size:13px">Este modelo só é usado pelo script gerar_painel_v2.py para montar o painel.</p></div>';
+    return;
+  }
+  const FONTE = '<!doctype html>\n' + document.documentElement.outerHTML.replace(/^<html([^>]*?) data-theme="[^"]*"/, '<html$1');
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, props = {}, ...filhos) => { const e = document.createElement(tag); Object.assign(e, props); e.append(...filhos.filter((f) => f != null)); return e; };
+  const nf = new Intl.NumberFormat('pt-BR');
+  const n0 = (v) => nf.format(v);
+  const pct = (a, b) => (b ? (100 * a / b) : null);
+  const fp = (v) => (v == null ? '–' : v.toLocaleString('pt-BR', {minimumFractionDigits: 1, maximumFractionDigits: 1}) + '%');
+  const fd = (v) => (v == null ? '–' : v.toLocaleString('pt-BR', {minimumFractionDigits: 1, maximumFractionDigits: 1}));
+  const dbr = (iso) => (iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : '');
+  const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  const COR_DEC = {'Acesso Concedido': 'var(--ok)', 'Acesso Parcialmente Concedido': 'var(--warn)', 'Acesso Negado': 'var(--bad)'};
+  const SELO = {'Acesso Concedido': 'conc', 'Acesso Parcialmente Concedido': 'parc', 'Acesso Negado': 'neg'};
+  const INST = ['Primeira Instância', 'Segunda Instância', 'CGU', 'CMRI', 'Pedido de Revisão'];
+  const RES = [['Deferido', 'var(--ok)'], ['Parcialmente deferido', 'var(--warn)'], ['Indeferido', 'var(--bad)'], ['Não conhecimento', 'var(--neutral)'], ['Perda de objeto', 'var(--accent)'], ['Outros / sem resposta', 'var(--hover)']];
+  const resCor = (r) => (RES.find((x) => x[0] === r) ? r : 'Outros / sem resposta');
+
+  let D = JSON.parse($('dados').textContent);
+  let ano = 'todos';
+  const anos = () => (ano === 'todos' ? D.anos.map(String) : [ano]);
+  const soma = (chave) => {
+    const t = {n: 0, comDec: 0, conc: 0, parc: 0, neg: 0, resp: 0, dias: 0, prazo: 0, prorr: 0};
+    for (const a of anos()) { const m = D.porAno[a] && D.porAno[a][chave]; if (m) for (const k in t) t[k] += m[k] || 0; }
+    return t;
+  };
+  const ind = (m) => ({conc: pct(m.conc, m.comDec), parc: pct(m.parc, m.comDec), neg: pct(m.neg, m.comDec), dias: m.resp ? m.dias / m.resp : null, prazo: pct(m.prazo, m.resp), prorr: pct(m.prorr, m.n)});
+  const contar = (linhas, f) => { const c = new Map(); for (const l of linhas) { const r = f(l); if (r) c.set(r[0], (c.get(r[0]) || 0) + r[1]); } return [...c.entries()].sort((a, b) => b[1] - a[1]); };
+  const cubo = () => anos().flatMap((a) => (D.cubo[a] || []));
+  const recursos = () => anos().flatMap((a) => (D.recursos[a] || []).map((r) => [...r, a]));
+  const anosPed = () => ($('p-ano').value ? [$('p-ano').value] : D.anos.map(String));
+  const pedidos = () => anosPed().flatMap((a) => D.pedidos[a] || []);
+
+  function barras(alvo, itens, {cor = () => 'var(--accent)', max = 10, total} = {}) {
+    const box = $(alvo); box.replaceChildren();
+    if (!itens.length) { box.append(el('div', {className: 'vazio', textContent: 'Sem dados no período.'})); return; }
+    const tot = total ?? itens.reduce((s, i) => s + i[1], 0);
+    const mx = Math.max(...itens.map((i) => i[1]));
+    let lista = itens;
+    if (itens.length > max) { const resto = itens.slice(max - 1).reduce((s, i) => s + i[1], 0); lista = [...itens.slice(0, max - 1), ['Outros', resto]]; }
+    for (const [nome, v] of lista) {
+      const fill = el('div', {className: 'fill'}); fill.style.width = (100 * v / mx) + '%'; fill.style.background = cor(nome);
+      box.append(el('div', {className: 'bar', title: nome}, el('span', {className: 'l', textContent: nome}),
+        el('span', {className: 'n', textContent: n0(v) + ' · ' + fp(pct(v, tot))}), el('div', {className: 'track'}, fill)));
+    }
+  }
+  function colunas(alvo, itens, clicar) {
+    const box = $(alvo); box.replaceChildren();
+    const mx = Math.max(1, ...itens.map((i) => i.v));
+    for (const it of itens) {
+      const c = el('div', {className: 'c'}); c.style.height = (100 * it.v / mx) * 0.85 + '%';
+      if (it.cor) c.style.background = it.cor;
+      const col = el('div', {className: 'col' + (clicar ? '' : ' nocl') + (it.off ? ' off' : ''), title: it.titulo || ''}, el('span', {className: 't', textContent: n0(it.v)}), c, el('span', {className: 'x', textContent: it.x}));
+      if (clicar) { col.tabIndex = 0; col.setAttribute('role', 'button'); col.addEventListener('click', () => clicar(it)); col.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); clicar(it); } }); }
+      box.append(col);
+    }
+  }
+
+  function render() {
+    const dp = soma('dp'), fed = soma('fed'), i = ind(dp), f = ind(fed);
+    const recs = recursos();
+    const rec1 = recs.filter((r) => r[1] === 'Primeira Instância').length;
+    const periodo = ano !== 'todos' ? `em ${ano}` : D.anos.length > 1 ? `de ${D.anos[0]} a ${D.anos[D.anos.length - 1]}` : `em ${D.anos[0]}`;
+    const ult = D.porAno[String(D.anos[D.anos.length - 1])];
+    $('lede').textContent = `A Dataprev recebeu ${n0(dp.n)} pedidos de acesso à informação ${periodo}. Entre os que já têm decisão, ${fp(i.conc)} tiveram acesso concedido e ${fp(i.neg)} foram negados (média federal: ${fp(f.conc)} e ${fp(f.neg)}). ${n0(rec1)} pedidos viraram recurso em primeira instância.`;
+    $('fonte').textContent = `Fontes: dados abertos do FalaBR e da Busca LAI (CGU). Dados até ${dbr(ult && ult.ref)}. Painel gerado em ${dbr(D.geradoEm)}.`;
+
+    const k = $('kpis'); k.replaceChildren();
+    const kpi = (rot, v, cmp, pior) => k.append(el('div', {className: 'card kpi'}, el('span', {className: 'muted', textContent: rot}), el('span', {className: 'v', textContent: v}), el('span', {className: 'cmp' + (pior ? ' pior' : ''), textContent: cmp})));
+    kpi('Pedidos recebidos', n0(dp.n), `${fp(pct(dp.n, fed.n))} dos pedidos federais`);
+    kpi('Acesso concedido', fp(i.conc), `federal: ${fp(f.conc)}`, i.conc != null && f.conc != null && i.conc < f.conc);
+    kpi('Acesso negado', fp(i.neg), `federal: ${fp(f.neg)}`, i.neg != null && f.neg != null && i.neg > f.neg);
+    kpi('Tempo médio de resposta', i.dias == null ? '–' : fd(i.dias) + ' dias', `federal: ${fd(f.dias)} dias`, i.dias != null && f.dias != null && i.dias > f.dias);
+    kpi('Respondidos no prazo', fp(i.prazo), `federal: ${fp(f.prazo)}`, i.prazo != null && f.prazo != null && i.prazo < f.prazo);
+    kpi('Recursos', n0(recs.length), `${fp(pct(rec1, dp.n))} dos pedidos foram a recurso`);
+
+    // série: por ano (todos) ou por mês (um ano)
+    if (ano === 'todos') {
+      $('t-serie').textContent = 'Pedidos à Dataprev por ano';
+      colunas('serie', D.anos.map((a) => ({v: D.porAno[a].dp.n, x: String(a), a: String(a), titulo: `${a}: clique para ver só este ano`})), (it) => setAno(it.a));
+      $('serie-nota').textContent = 'Clique num ano para ver o detalhe por mês.';
+    } else {
+      $('t-serie').textContent = `Pedidos à Dataprev por mês em ${ano}`;
+      const pm = Array(12).fill(0); for (const l of cubo()) pm[l[0] - 1] += l[7];
+      colunas('serie', pm.map((v, m) => ({v, x: MESES[m]})), null);
+      $('serie-nota').textContent = '';
+    }
+
+    // tabela comparativa
+    const t = $('tab-anos'); t.replaceChildren();
+    t.append(el('thead', {}, el('tr', {className: 'g'}, el('th'), el('th'), el('th', {colSpan: 2, textContent: 'Concedido'}), el('th', {colSpan: 2, textContent: 'Negado'}), el('th', {colSpan: 2, textContent: 'Dias para responder'}), el('th', {colSpan: 2, textContent: 'No prazo'}), el('th')),
+      el('tr', {}, ...['Ano', 'Pedidos', 'Dataprev', 'Federal', 'Dataprev', 'Federal', 'Dataprev', 'Federal', 'Dataprev', 'Federal', 'Recursos'].map((h) => el('th', {textContent: h})))));
+    const tb = el('tbody');
+    for (const a of [...D.anos].reverse().map(String)) {
+      const p = D.porAno[a], di = ind(p.dp), fi = ind(p.fed);
+      const nrec = (D.recursos[a] || []).length;
+      const td = (txt, cls = '') => el('td', {textContent: txt, className: cls});
+      const tr = el('tr', {className: 'clic' + (ano === a ? ' on' : ''), tabIndex: 0},
+        td(a), td(n0(p.dp.n)),
+        td(fp(di.conc), di.conc != null && fi.conc != null && di.conc < fi.conc ? 'pior' : ''), td(fp(fi.conc), 'fed'),
+        td(fp(di.neg), di.neg != null && fi.neg != null && di.neg > fi.neg ? 'pior' : ''), td(fp(fi.neg), 'fed'),
+        td(fd(di.dias), di.dias != null && fi.dias != null && di.dias > fi.dias ? 'pior' : ''), td(fd(fi.dias), 'fed'),
+        td(fp(di.prazo), di.prazo != null && fi.prazo != null && di.prazo < fi.prazo ? 'pior' : ''), td(fp(fi.prazo), 'fed'),
+        td(n0(nrec)));
+      tr.addEventListener('click', () => setAno(ano === a ? 'todos' : a));
+      tr.addEventListener('keydown', (e) => { if (e.key === 'Enter') setAno(ano === a ? 'todos' : a); });
+      tb.append(tr);
+    }
+    t.append(tb);
+
+    const cb = cubo();
+    barras('g-dec', contar(cb, (l) => [l[2], l[7]]), {cor: (n) => COR_DEC[n] || 'var(--neutral)'});
+    barras('g-espec', contar(cb, (l) => (l[3] ? [l[3], l[7]] : null)), {cor: () => 'var(--bad)', max: 8});
+    barras('g-assunto', contar(cb, (l) => [l[1], l[7]]), {max: 10});
+    barras('g-tipo', contar(cb, (l) => [l[6], l[7]]), {cor: () => 'var(--accent-2)'});
+
+    // funil de recursos
+    const fu = $('funil'); fu.replaceChildren();
+    const porInst = new Map();
+    for (const r of recs) { if (!porInst.has(r[1])) porInst.set(r[1], []); porInst.get(r[1]).push(r); }
+    const ordem = [...INST.filter((x) => porInst.has(x)), ...[...porInst.keys()].filter((x) => !INST.includes(x))];
+    if (!ordem.length) fu.append(el('div', {className: 'vazio', textContent: 'Nenhum recurso no período.'}));
+    const mxI = Math.max(1, ...ordem.map((x) => porInst.get(x).length));
+    for (const inst of ordem) {
+      const lst = porInst.get(inst);
+      const st = el('div', {className: 'stack'}); st.style.width = Math.max(4, 100 * lst.length / mxI) + '%';
+      for (const [nome, cor] of RES) {
+        const q = lst.filter((r) => resCor(r[3]) === nome).length;
+        if (!q) continue;
+        const s = el('span', {title: `${inst} · ${nome}: ${q}`}); s.style.width = (100 * q / lst.length) + '%'; s.style.background = cor;
+        st.append(s);
+      }
+      fu.append(el('span', {className: 'nm', textContent: inst}), el('div', {}, st), el('span', {className: 'q', textContent: n0(lst.length)}));
+    }
+    $('funil-leg').replaceChildren(...RES.map(([nome, cor]) => { const i2 = el('i'); i2.style.background = cor; return el('span', {}, i2, nome); }));
+    const r1 = porInst.get('Primeira Instância') || [];
+    const def1 = r1.filter((r) => r[3] === 'Deferido' || r[3] === 'Parcialmente deferido').length;
+    $('funil-nota').textContent = r1.length ? `Na primeira instância, ${fp(pct(def1, r1.length))} dos recursos foram deferidos total ou parcialmente. Passe o mouse nas barras para ver os números.` : '';
+    barras('g-rectipo', contar(recs, (r) => [r[2], 1]), {cor: () => 'var(--accent-2)', max: 8});
+    colunas('g-recano', D.anos.map((a) => ({v: (D.recursos[a] || []).length, x: String(a).slice(2), off: ano !== 'todos' && ano !== String(a), cor: 'var(--accent-2)', titulo: String(a)})), null);
+
+    matriz();
+    renderPedidos(true);
+    $('meta').textContent = 'Arquivos usados no ano mais recente: ' + Object.values((ult && ult.fontes) || {}).filter(Boolean).join(', ') + '.';
+  }
+
+  // --- matriz: pedidos por decisão/resultado x número de recursos/instância ---
+  const RANK = {'Reclamação': 0, 'Primeira Instância': 1, 'Segunda Instância': 2, 'CGU': 3, 'CMRI': 4, 'Pedido de Revisão': 5};
+  const rk = (i) => (i in RANK ? RANK[i] : -1);
+  const ORD_INST = ['Sem recurso', 'Reclamação', 'Primeira Instância', 'Segunda Instância', 'CGU', 'CMRI', 'Pedido de Revisão'];
+  const ROT_NUM = {'0': 'Sem recurso', '1': '1 recurso', '2': '2 recursos', '3': '3 recursos', '4+': '4 ou mais'};
+  let filtroIds = null, celSel = null, RP = new Map();
+  const nRec = (p) => Math.max((RP.get(p.id) || []).length, p.recursos.length);
+  function matriz() {
+    const rp = new Map(); RP = rp;
+    for (const a in D.recursos) for (const r of D.recursos[a]) { if (!rp.has(r[0])) rp.set(r[0], []); rp.get(r[0]).push(r); }
+    const lin = $('m-lin').value, col = $('m-col').value;
+    $('m-tit').textContent = (lin === 'dec' ? 'Pedidos por decisão' : 'Pedidos pelo resultado do último recurso') + (col === 'num' ? ' e número de recursos' : ' e última instância alcançada');
+    const peds = anos().flatMap((a) => (D.pedidosDp || {})[a] || []);
+    const linhas = new Map(), colsVistas = new Set();
+    for (const [id, dec] of peds) {
+      const rs = rp.get(id) || [];
+      let ult = null;
+      for (const r of rs) if (!ult || rk(r[1]) > rk(ult[1]) || (rk(r[1]) === rk(ult[1]) && (r[4] || '') > (ult[4] || ''))) ult = r;
+      const lk = lin === 'dec' ? dec : (ult ? ult[3] : 'Sem recurso');
+      const ck = col === 'num' ? (rs.length >= 4 ? '4+' : String(rs.length)) : (ult ? ult[1] : 'Sem recurso');
+      colsVistas.add(ck);
+      if (!linhas.has(lk)) linhas.set(lk, {tot: 0, c: new Map()});
+      const L = linhas.get(lk); L.tot++;
+      if (!L.c.has(ck)) L.c.set(ck, []);
+      L.c.get(ck).push(id);
+    }
+    const cols = col === 'num' ? ['0', '1', '2', '3', '4+'] : [...ORD_INST.filter((x) => colsVistas.has(x)), ...[...colsVistas].filter((x) => !ORD_INST.includes(x))];
+    const rot = (c) => (col === 'num' ? ROT_NUM[c] : c);
+    const semRec = col === 'num' ? '0' : 'Sem recurso';
+    const ordLin = [...linhas.entries()].sort((a, b) => (a[0] === 'Sem recurso') - (b[0] === 'Sem recurso') || b[1].tot - a[1].tot);
+    let mx = 1;
+    for (const [, L] of ordLin) for (const c of cols) if (c !== semRec) mx = Math.max(mx, (L.c.get(c) || []).length);
+    const t = $('matriz'); t.replaceChildren();
+    t.append(el('thead', {}, el('tr', {}, el('th', {textContent: lin === 'dec' ? 'Decisão do pedido' : 'Resultado do último recurso'}), ...cols.map((c) => el('th', {textContent: rot(c)})), el('th', {textContent: 'Total'}), el('th', {textContent: '% com recurso'}))));
+    const tb = el('tbody');
+    const celula = (ids, rotulo, base) => {
+      const v = ids.length;
+      const td = el('td', {textContent: v ? n0(v) : '–', className: v ? 'cel' : 'zero'});
+      if (base) td.style.background = `color-mix(in srgb, var(--accent) ${Math.round(8 + 55 * v / mx)}%, transparent)`;
+      if (v) {
+        td.tabIndex = 0; td.title = `${rotulo}: ${n0(v)} pedidos. Clique para listar os que têm texto.`;
+        if (celSel === rotulo) td.classList.add('sel');
+        const ir = () => { filtroIds = {ids: new Set(ids), rot: rotulo, n: v}; celSel = rotulo; $('p-ano').value = ano === 'todos' ? '' : ano; matriz(); renderPedidos(true); irParaLista(); };
+        td.addEventListener('click', ir); td.addEventListener('keydown', (e) => { if (e.key === 'Enter') ir(); });
+      }
+      return td;
+    };
+    const totCol = new Map(cols.map((c) => [c, []]));
+    let totG = 0;
+    for (const [lk, L] of ordLin) {
+      totG += L.tot;
+      const sem = (L.c.get(semRec) || []).length;
+      tb.append(el('tr', {}, el('td', {textContent: lk}),
+        ...cols.map((c) => { const ids = L.c.get(c) || []; totCol.get(c).push(...ids); return celula(ids, `${lk} · ${rot(c)}`, c !== semRec && ids.length > 0); }),
+        el('td', {textContent: n0(L.tot)}), el('td', {textContent: fp(pct(L.tot - sem, L.tot))})));
+    }
+    t.append(tb);
+    const semT = totCol.get(semRec).length;
+    t.append(el('tfoot', {}, el('tr', {}, el('td', {textContent: 'Total'}), ...cols.map((c) => celula(totCol.get(c), `Todos · ${rot(c)}`, false)), el('td', {textContent: n0(totG)}), el('td', {textContent: fp(pct(totG - semT, totG))}))));
+    $('matriz-nota').textContent = 'Cada pedido é contado uma vez, no ano em que foi registrado. Os recursos são buscados em todos os anos (um pedido de dezembro pode ter recurso em janeiro). ' +
+      (col === 'inst' ? 'A última instância segue a ordem Reclamação, 1ª, 2ª, CGU, CMRI e Pedido de Revisão. ' : '') + 'Clique num número para ver esses pedidos na lista de pedidos e respostas.'
+    const todosIds = new Set(Object.values(D.pedidosDp || {}).flat().map((x) => x[0]));
+    const fora = [...rp.keys()].filter((id) => !todosIds.has(id)).reduce((s2, id) => s2 + rp.get(id).length, 0);
+    if (fora) $('matriz-nota').textContent += ` ${n0(fora)} recursos ligados a pedidos que não constam como pedidos à Dataprev nos dados (por exemplo, pedidos reencaminhados de outro órgão) não entram nesta tabela, mas aparecem no funil abaixo.`;
+  }
+  $('m-lin').addEventListener('change', matriz);
+  $('m-col').addEventListener('change', matriz);
+  function limparFiltro() { filtroIds = null; celSel = null; matriz(); renderPedidos(true); }
+
+  // --- pedidos com texto ---
+  let mostrar = 20;
+  const norm = (s) => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  function opcoes(sel, valores, rotTodos) {
+    const atual = sel.value;
+    sel.replaceChildren(el('option', {value: '', textContent: rotTodos}), ...valores.map((v) => el('option', {value: v, textContent: v})));
+    sel.value = valores.includes(atual) ? atual : '';
+  }
+  function renderPedidos(reset) {
+    if (reset) mostrar = 20;
+    const todos = pedidos();
+    opcoes($('p-dec'), [...new Set(todos.map((p) => p.decisao))].sort(), 'Todas');
+    opcoes($('p-ass'), [...new Set(todos.map((p) => p.assunto))].sort(), 'Todos');
+    const q = norm($('p-busca').value.trim()), dec = $('p-dec').value, ass = $('p-ass').value, rec = $('p-rec').value;
+    const termos = q ? q.split(/\s+/) : [];
+    const lst = todos.filter((p) => (!dec || p.decisao === dec) && (!ass || p.assunto === ass) && (!rec || nRec(p)) && (!filtroIds || filtroIds.ids.has(p.id)) &&
+      (!termos.length || (() => { const t = norm(p.resumo + ' ' + p.pedido + ' ' + p.resposta + ' ' + p.prot); return termos.every((w) => t.includes(w)); })()))
+      .sort((a, b) => (b.data || '').localeCompare(a.data || ''));
+    const dp = {n: anosPed().reduce((s2, a) => s2 + ((D.porAno[a] && D.porAno[a].dp.n) || 0), 0)};
+    $('ped-nota').textContent = `${n0(todos.length)} dos ${n0(dp.n)} pedidos à Dataprev no período têm texto publicado na Busca LAI.` + (todos.length ? ' Clique num pedido para ler o pedido, a resposta, os anexos e os recursos.' : ' A Busca LAI só traz textos de pedidos a partir de 2015.');
+    $('p-cont').replaceChildren(lst.length === todos.length ? '' : `${n0(lst.length)} pedidos encontrados. `);
+    if (filtroIds) $('p-cont').append(el('span', {className: 'chip'}, `Tabela de recursos: ${filtroIds.rot} (${n0(filtroIds.n)} pedidos, ${n0(lst.length)} com texto)`, el('button', {type: 'button', textContent: 'Limpar', onclick: limparFiltro})));
+    const box = $('p-lista'); box.replaceChildren();
+    if (!lst.length) box.append(el('div', {className: 'vazio', textContent: 'Nenhum pedido encontrado.'}));
+    for (const p of lst.slice(0, mostrar)) box.append(cartao(p));
+    $('p-mais').hidden = lst.length <= mostrar;
+    $('p-mais').textContent = `Mostrar mais (${n0(lst.length - mostrar)} restantes)`;
+  }
+  function bloco(tit, txt) { return txt ? el('div', {}, el('h3', {textContent: tit}), el('div', {className: 'txt', textContent: txt})) : null; }
+  const titulo = (p) => { const r = (p.resumo || '').trim(); if (r.replace(/[^\p{L}\p{N}]/gu, '').length >= 4) return r; const t = (p.pedido || '').replace(/\s+/g, ' ').trim(); return t ? (t.length > 140 ? t.slice(0, 140) + '…' : t) : '(sem resumo)'; };
+  function cartao(p) {
+    const d = el('details', {className: 'ped'});
+    const selos = el('span', {}, el('span', {className: 'selo ' + (SELO[p.decisao] || ''), textContent: p.decisao}));
+    const nr = nRec(p);
+    if (nr) selos.append(' ', el('span', {className: 'selo recs', textContent: nr + (nr > 1 ? ' recursos' : ' recurso')}));
+    d.append(el('summary', {}, el('span', {className: 'd', textContent: dbr(p.data)}), el('span', {className: 'r', textContent: titulo(p)}), selos));
+    d.addEventListener('toggle', () => {
+      if (!d.open || d.querySelector('.corpo')) return;
+      const c = el('div', {className: 'corpo'});
+      c.append(el('div', {className: 'muted'}, `Protocolo ${p.prot} · ${p.assunto} · respondido em ${dbr(p.dataResp) || '–'}` + (p.espec ? ` · ${p.espec}` : '') + ' · ',
+        el('a', {href: 'https://buscalai.cgu.gov.br/busca/' + encodeURIComponent(p.id), target: '_blank', rel: 'noopener', textContent: 'abrir na Busca LAI'})));
+      c.append(bloco('Pedido', p.pedido), bloco('Resposta', p.resposta));
+      if (p.anexos.length) c.append(el('div', {}, el('h3', {textContent: 'Anexos'}), el('ul', {}, ...p.anexos.map(([nome, url, tipo]) => el('li', {}, url ? el('a', {href: url, target: '_blank', rel: 'noopener', textContent: nome}) : nome, tipo ? ` (${tipo})` : '')))));
+      if (nRec(p) > p.recursos.length) c.append(el('div', {className: 'muted', textContent: `Este pedido tem ${nRec(p)} recurso(s) no FalaBR; a Busca LAI publicou o texto de ${p.recursos.length}.`}));
+      for (const r of p.recursos) c.append(el('div', {className: 'rec'}, el('h3', {textContent: `Recurso · ${r.inst} · ${r.tipo} · ${r.decisao}` + (r.data ? ` · ${dbr(r.data)}` : '')}),
+        bloco('Recurso', r.texto), bloco('Resposta ao recurso', r.resposta)));
+      d.append(c);
+    });
+    return d;
+  }
+  let tmr;
+  $('p-busca').addEventListener('input', () => { clearTimeout(tmr); tmr = setTimeout(() => renderPedidos(true), 200); });
+  for (const id of ['p-ano', 'p-dec', 'p-ass', 'p-rec']) $(id).addEventListener('change', () => renderPedidos(true));
+  $('p-mais').addEventListener('click', () => { mostrar += 40; renderPedidos(false); });
+
+  // --- filtro de ano ---
+  function montarAnos() {
+    opcoes($('f-ano'), [...D.anos].reverse().map(String), `Todos os anos (${D.anos[0]}–${D.anos[D.anos.length - 1]})`);
+    $('f-ano').firstChild.value = 'todos';
+    $('f-ano').value = ano;
+    const pa = $('p-ano').value;
+    $('p-ano').replaceChildren(el('option', {value: '', textContent: 'Todos'}), ...[...D.anos].reverse().map((a) => el('option', {value: a, textContent: a})));
+    $('p-ano').value = pa;
+    const atual = new Date().getFullYear();
+    const lista = [...new Set([atual, ...D.anos])].sort((a, b) => b - a);
+    $('u-ano').replaceChildren(...lista.map((a) => el('option', {value: a, textContent: a})));
+    linksUpd();
+  }
+  function setAno(a) { ano = a; filtroIds = null; celSel = null; $('f-ano').value = a; render(); }
+  $('f-ano').addEventListener('change', () => setAno($('f-ano').value));
+
+  // --- atualização ---
+  const BASE = 'https://dadosabertos-download.cgu.gov.br/FalaBR/';
+  function linksUpd() {
+    const a = $('u-ano').value;
+    const lk = (rel, txt) => el('a', {href: BASE + rel, textContent: txt});
+    $('u-links').replaceChildren('Baixe: ', lk(`Arquivos_FalaBR/Pedidos_csv_${a}.zip`, 'pedidos'), ', ', lk(`Arquivos_FalaBR/Recursos_Reclamacoes_csv_${a}.zip`, 'recursos'), ' e ', lk(`Arquivos_FalaBR_Filtrado/Arquivos_csv_${a}.zip`, 'Busca LAI'), ` de ${a}.`);
+  }
+  $('u-ano').addEventListener('change', linksUpd);
+  const status = (txt, cls = '') => { $('status').textContent = txt; $('status').className = cls || 'muted'; };
+  $('u-file').addEventListener('change', () => { $('u-go').disabled = !$('u-file').files.length; });
+  function aplicarAno(r) {
+    const a = String(r.ano);
+    D.porAno[a] = {ref: r.ref, fed: r.fed, dp: r.dp, recFed: r.recFed, recDp: r.recDp, fontes: r.fontes};
+    D.cubo[a] = r.dpCubo;
+    D.pedidosDp = D.pedidosDp || {};
+    D.pedidosDp[a] = r.pedDp;
+    if (r.fontes.recursos) D.recursos[a] = r.recursos;
+    if (r.fontes.busca) D.pedidos[a] = r.pedidos;
+    if (!D.anos.includes(r.ano)) D.anos = [...D.anos, r.ano].sort((x, y) => x - y);
+    D.geradoEm = new Date().toISOString().slice(0, 10);
+    // avisa o módulo de IA (depois do render, que refaz os recursos por pedido) para refazer a base do histórico
+    setTimeout(() => window.dispatchEvent(new Event('painel-dados-atualizados')), 0);
+  }
+  async function aplicar(files) {
+    const t0 = performance.now();
+    const r = await FBUpd2.processar(files, (m) => status(m));
+    aplicarAno(r);
+    montarAnos(); render();
+    const falta = ['recursos', 'busca'].filter((k) => !r.fontes[k]).map((k) => (k === 'busca' ? 'Busca LAI' : 'recursos'));
+    status(`Pronto: ${r.ano} atualizado com ${n0(r.dp.n)} pedidos da Dataprev, dados até ${dbr(r.ref)} (${Math.round((performance.now() - t0) / 1000)} s).` +
+      (falta.length ? ` Atenção: sem o arquivo de ${falta.join(' e ')}, essa parte manteve os dados anteriores.` : '') + ' Clique em "Salvar painel atualizado" para guardar e compartilhar.', 'ok');
+    $('u-salvar').disabled = false;
+    return r;
+  }
+  $('u-go').addEventListener('click', async () => {
+    $('u-go').disabled = true;
+    try { await aplicar([...$('u-file').files]); }
+    catch (e) { status('Não foi possível atualizar: ' + (e && e.message ? e.message : e), 'erro'); }
+    finally { $('u-go').disabled = !$('u-file').files.length; }
+  });
+  function htmlAtualizado() {
+    const json = JSON.stringify(D).replace(/</g, '\\u003c');
+    const ini = '<script id="dados" type="application/json">';
+    const a = FONTE.indexOf(ini), b = FONTE.indexOf('</' + 'script>', a);
+    return FONTE.slice(0, a + ini.length) + json + FONTE.slice(b);
+  }
+  $('u-salvar').addEventListener('click', () => {
+    const ult = D.porAno[String(D.anos[D.anos.length - 1])];
+    const blob = new Blob([htmlAtualizado()], {type: 'text/html'});
+    const a = el('a', {href: URL.createObjectURL(blob), download: 'painel_lai_dataprev_v2_' + ((ult && ult.ref) || 'atualizado') + '.html'});
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  });
+  window.Painel = {aplicar, htmlAtualizado, setAno, dados: () => D, recursosPorPedido: () => RP};
+
+  // --- integração com o painel unificado (casca): modo, atualização e exportação por mensagem ---
+  const EMB = window.parent !== window;
+  const info = () => ({painel: 'dataprev', anos: [D.anos[0], D.anos[D.anos.length - 1]], ref: (D.porAno[String(D.anos[D.anos.length - 1])] || {}).ref});
+  function irParaLista() {
+    if (EMB && document.documentElement.dataset.modo === 'painel') parent.postMessage({tipo: 'painel-lai-ir', hash: 'respostas', alvo: 'p-lista'}, '*');
+    else $('p-lista').scrollIntoView({behavior: 'smooth', block: 'start'});
+  }
+  if (EMB) {
+    window.addEventListener('message', async (e) => {
+      const m = e.data;
+      if (e.source !== parent || !m || typeof m.tipo !== 'string') return;
+      const resp = (x) => parent.postMessage(Object.assign({id: m.id}, x), '*');
+      if (m.tipo === 'painel-lai-modo') {
+        document.documentElement.dataset.modo = m.modo;
+        if (m.alvo && $(m.alvo)) setTimeout(() => parent.postMessage({tipo: 'painel-lai-rolar', y: $(m.alvo).getBoundingClientRect().top + scrollY}, '*'), 50);
+      } else if (m.tipo === 'painel-lai-atualizar') {
+        try {
+          const r = await FBUpd2.processar(m.arquivos, (t) => parent.postMessage({tipo: 'painel-lai-progresso', texto: t}, '*'));
+          aplicarAno(r); montarAnos(); render();
+          resp({tipo: 'painel-lai-atualizado', ok: true, ano: r.ano, ref: r.ref, n: r.dp.n, idxPedidos: r.idxPedidos,
+            falta: ['recursos', 'busca'].filter((k) => !r.fontes[k]), info: info()});
+        } catch (err) { resp({tipo: 'painel-lai-atualizado', ok: false, erro: (err && err.message) || String(err)}); }
+      } else if (m.tipo === 'painel-lai-html') {
+        resp({tipo: 'painel-lai-html', html: htmlAtualizado()});
+      }
+    });
+    parent.postMessage({tipo: 'painel-lai-info', info: info()}, '*');
+  }
+
+  // --- tema ---
+  const marcarTema = () => { const at = document.documentElement.dataset.theme || 'auto'; document.querySelectorAll('.tema button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tema === at))); };
+  document.querySelectorAll('.tema button').forEach((b) => b.addEventListener('click', () => {
+    const t = b.dataset.tema;
+    if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+    try { if (t === 'auto') localStorage.removeItem('painel-lai-tema'); else localStorage.setItem('painel-lai-tema', t); } catch (e) {}
+    marcarTema();
+  }));
+  marcarTema();
+  montarAnos();
+  render();
+})();
+</script>
+</body>
+</html>

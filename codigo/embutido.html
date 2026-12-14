@@ -1,0 +1,30 @@
+<script>
+  // Quando aberto dentro do painel unificado: esconde o cabeçalho próprio,
+  // recebe o tema da página e informa a altura. Aberto sozinho, não faz nada.
+  (function () {
+    var r = document.documentElement;
+    if (window.parent === window) { r.removeAttribute('data-embutido'); return; }
+    r.setAttribute('data-embutido', '');
+    function tema(t) { if (t === 'claro' || t === 'escuro') r.dataset.theme = t; else delete r.dataset.theme; }
+    function altura() { if (document.body) parent.postMessage({tipo: 'painel-lai-altura', h: document.body.scrollHeight}, '*'); }
+    tema('@@TEMA@@'); // tema inicial vindo da página, sem piscar
+    window.addEventListener('message', function (e) {
+      if (e.source === parent && e.data && e.data.tipo === 'painel-lai-tema') tema(e.data.tema);
+    });
+    document.addEventListener('DOMContentLoaded', function () {
+      new ResizeObserver(altura).observe(document.body);
+      parent.postMessage({tipo: 'painel-lai-pronto'}, '*');
+      altura();
+      document.addEventListener('click', function (e) {
+        var a = e.target.closest && e.target.closest('a[href]');
+        if (a && /^https?:/i.test(a.getAttribute('href')) && !a.hasAttribute('download')) a.target = '_blank';
+      }, true);
+    });
+    window.addEventListener('load', altura);
+  })();
+</script>
+<style>
+  :root[data-embutido] .wrap > .topo { display: none !important; }
+  :root[data-embutido] .wrap { padding-top: 20px !important; }
+  :root[data-embutido], :root[data-embutido] body { overflow: hidden !important; }
+</style>
