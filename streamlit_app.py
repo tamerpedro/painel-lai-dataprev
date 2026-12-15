@@ -326,12 +326,15 @@ def pagina_atualizar():
     i = info_dados(v)
     with st.container(key="upd"):
         c1, c2 = st.columns(2)
-        c1.metric("FalaBR (todos os órgãos)", str(i["ano_f"]), f"dados até {ia.dbr(i['ref_f'])}", delta_color="off", delta_arrow="off")
-        c2.metric("A Dataprev na LAI", f"{i['anos'][0]}–{i['anos'][1]}", f"dados até {ia.dbr(i['ref_dp'])}", delta_color="off", delta_arrow="off")
+        c1.metric("FalaBR (todos os órgãos)", str(i["ano_f"]), f"pedidos até {ia.dbr(i['ref_f'])}", delta_color="off", delta_arrow="off")
+        c2.metric("A Dataprev na LAI", f"{i['anos'][0]}–{i['anos'][1]}", f"pedidos até {ia.dbr(i['ref_dp'])}", delta_color="off", delta_arrow="off")
+        st.caption("\"Pedidos até\" é a data do pedido mais recente que a CGU já publicou nos dados abertos; a CGU costuma publicar com alguns dias de atraso.")
+        token = segredo("GITHUB_TOKEN")
+        ultima_gravacao(token)
         st.markdown("Os dados são atualizados **automaticamente toda segunda-feira**: uma rotina baixa os arquivos abertos da CGU "
                     "(pedidos, recursos e Busca LAI do ano corrente), processa e grava no repositório, e o app passa a usá-los "
                     "sozinho. Para atualizar antes disso, use o botão abaixo.")
-        token, senha = segredo("GITHUB_TOKEN"), segredo("APP_PASSWORD")
+        senha = segredo("APP_PASSWORD")
         if not token or not senha:
             falta = " e ".join(n for n, x in (("GITHUB_TOKEN", token), ("APP_PASSWORD", senha)) if not x)
             st.info(f"O botão \"Atualizar agora\" ainda não está configurado neste app: falta {falta} nos secrets. "
@@ -345,6 +348,34 @@ def pagina_atualizar():
         if st.button("Preparar o arquivo para baixar"):
             with open(arquivos(v)["unificado"], "rb") as f:
                 st.download_button("Baixar painel_lai_unificado.html", f.read(), file_name="painel_lai_unificado.html", mime="text/html")
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def gravacao_dados(token):
+    return rotina.gravacao(REPO, token)
+
+
+def ultima_gravacao(token):
+    """Sempre visível (antes da senha): quando os dados foram gravados no GitHub pela última vez e quem acionou."""
+    try:
+        g = gravacao_dados(token)
+    except rotina.ErroRotina as e:
+        st.caption(f"Não foi possível consultar a última atualização no GitHub. {e}")
+        return
+    if not g:
+        st.caption("A rotina de atualização ainda não gravou dados novos no repositório.")
+        return
+    quando = g["quando"].strftime("%d/%m/%Y às %H:%M")
+    linha = (f"**Última atualização gravada:** {quando} (horário de Brasília), acionada {g['origem']}. "
+             f"[Ver no GitHub]({g['url']})")
+    try:
+        u = ultima_rotina(token)
+    except rotina.ErroRotina:
+        u = None
+    if u and u["situacao"] == "ok" and u["quando"] > g["quando"]:
+        origem = rotina.ORIGEM.get(u["origem"], "pela rotina de atualização")
+        linha += f"  \n**Última verificação:** {u['quando'].strftime('%d/%m/%Y às %H:%M')}, acionada {origem}: a CGU não tinha dados novos."
+    st.markdown(linha)
 
 
 @st.cache_data(ttl=10, show_spinner=False)
@@ -379,14 +410,10 @@ def atualizacao(token):
         st.rerun()
     if erro:
         st.warning(erro)
-    elif u:
+    elif u and u["situacao"] != "ok":
         quando = u["quando"].strftime("%d/%m/%Y às %H:%M")
-        if u["situacao"] == "ok":
-            st.caption(f"Última atualização concluída em {quando}. Quando há dados novos, eles entram no app 1 ou 2 minutos depois do fim; "
-                       "se os números acima não mudaram, recarregue a página.")
-        else:
-            st.warning(f"A última atualização ({quando}) não terminou bem. Tente de novo; se o erro continuar, os detalhes estão "
-                       f"[no GitHub]({u['url']}). Os dados anteriores continuam valendo.")
+        st.warning(f"A última atualização ({quando}) não terminou bem. Tente de novo; se o erro continuar, os detalhes estão "
+                   f"[no GitHub]({u['url']}). Os dados anteriores continuam valendo.")
 
 
 @st.fragment(run_every=15)
@@ -399,6 +426,7 @@ def acompanhar(token):
             st.caption(erro)
     else:
         st.session_state.pop("disparo", None)
+        gravacao_dados.clear()
         st.rerun(scope="app")
 
 

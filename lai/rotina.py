@@ -57,3 +57,46 @@ def ultima(repo, token):
     else:
         situacao = "ok" if x["conclusion"] == "success" else "falhou" if x["conclusion"] == "failure" else (x["conclusion"] or "falhou")
     return {"situacao": situacao, "quando": quando, "url": x["html_url"], "origem": x.get("event")}
+
+
+ORIGEM = {"schedule": "pela rotina semanal automática", "workflow_dispatch": "manualmente (botão do app ou GitHub)"}
+MSG_COMMIT = "Atualiza dados da CGU"
+
+
+def _data(s):
+    return datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def gravacao(repo, token):
+    """Como _gravacao; se o token não tiver acesso de leitura ao código, tenta sem token (o repositório é público)."""
+    try:
+        return _gravacao(repo, token)
+    except ErroRotina:
+        if not token:
+            raise
+        return _gravacao(repo, "")
+
+
+def _gravacao(repo, token):
+    """Último commit de dados feito pela rotina: dict com quando (Brasília), origem (texto), url; ou None.
+
+    A origem vem da execução da rotina que fez o commit (o commit acontece entre o início e o fim dela)."""
+    try:
+        rc = requests.get(f"https://api.github.com/repos/{repo}/commits", headers=_cab(token),
+                          params={"path": "codigo", "per_page": 20}, timeout=20)
+        rr = requests.get(API.format(repo=repo) + "/runs", headers=_cab(token), params={"per_page": 30}, timeout=20)
+    except requests.RequestException:
+        raise ErroRotina("Não foi possível consultar o GitHub agora.")
+    for r in (rc, rr):
+        if r.status_code != 200:
+            raise _erro(r)
+    c = next((c for c in rc.json() if c["commit"]["message"].startswith(MSG_COMMIT)), None)
+    if not c:
+        return None
+    quando = _data(c["commit"]["committer"]["date"])
+    folga = timedelta(seconds=90)
+    run = next((x for x in rr.json().get("workflow_runs") or []
+                if _data(x["created_at"]) - folga <= quando <= _data(x["updated_at"]) + folga), None)
+    msg = c["commit"]["message"]
+    evento = run["event"] if run else ("schedule" if "rotina semanal" in msg else "workflow_dispatch" if "manual" in msg else None)
+    return {"quando": quando.astimezone(BRT), "origem": ORIGEM.get(evento, "pela rotina de atualização"), "url": c["html_url"]}
