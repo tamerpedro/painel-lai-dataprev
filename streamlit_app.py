@@ -11,8 +11,8 @@ from datetime import date
 
 import streamlit as st
 
-from lai import ia
-from lai.preparar import RAIZ, preparar
+from lai import ia, rotina
+from lai.preparar import RAIZ, assinatura, preparar
 
 REPO = os.environ.get("GITHUB_REPO", "tamerpedro/painel-lai-dataprev")  # dono/nome do repositório no GitHub (público)
 AUTOR = "pedro.tamer@dataprev.gov.br"
@@ -31,21 +31,27 @@ def segredo(nome):
     return (v or os.environ.get(nome) or "").strip()
 
 
-@st.cache_resource(show_spinner="Preparando os painéis (só na primeira abertura)…")
-def arquivos():
+# Todos os caches usam a "versão" dos dados (data do arquivo de entrada mais recente): quando a rotina de
+# atualização grava dados novos e o Streamlit Cloud baixa o commit, os painéis e a base da IA são refeitos.
+def versao():
+    return assinatura()
+
+
+@st.cache_resource(max_entries=1, show_spinner="Preparando os painéis com os dados mais recentes…")
+def arquivos(v):
     return preparar()
 
 
-@st.cache_resource(show_spinner="Carregando a base de respostas e a legislação…")
-def base():
-    arquivos()
+@st.cache_resource(max_entries=1, show_spinner="Carregando a base de respostas e a legislação…")
+def base(v):
+    arquivos(v)
     return ia.Base()
 
 
-@st.cache_data(show_spinner=False)
-def painel_html(qual, tema, modo=None):
+@st.cache_data(max_entries=12, show_spinner=False)
+def painel_html(qual, tema, modo, v):
     """HTML do painel, ajustado para dentro do Streamlit: sem cabeçalho, botões e rodapé próprios, no tema escolhido."""
-    with open(arquivos()[qual], encoding="utf-8") as f:
+    with open(arquivos(v)[qual], encoding="utf-8") as f:
         h = f.read()
     ajuste = (
         "<style>.wrap > .topo, #atualizar, .rodape, .autoria, #ia, h2.secao:has(+ #ia) { display: none !important; }"
@@ -67,8 +73,9 @@ def logos():
     return out
 
 
-@st.cache_data(ttl=600, show_spinner=False)
-def info_dados():
+@st.cache_data(max_entries=2, show_spinner=False)
+def info_dados(v):
+    arquivos(v)
     with open(os.path.join(RAIZ, "codigo", "dados_v2.json"), encoding="utf-8") as f:
         d2 = json.load(f)
     anos = d2["anos"]
@@ -167,6 +174,10 @@ CSS = """
 .stApp [data-testid="stCode"] pre, [data-testid="stPopoverBody"] [data-testid="stCode"] pre { background: var(--bg) !important; color: var(--fg) !important; }
 .stApp [data-testid="stCode"] code { color: var(--fg) !important; }
 .stApp [data-testid="stAlertContainer"] p { color: var(--fg) !important; }
+.stApp [data-testid="stAlertContainer"] { background: color-mix(in srgb, var(--accent) 12%, var(--panel)) !important; border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.stApp [data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]) { background: color-mix(in srgb, var(--bad) 14%, var(--panel)) !important; border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+.stApp [data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"]) { background: color-mix(in srgb, #e5484d 14%, var(--panel)) !important; border-color: color-mix(in srgb, #e5484d 45%, transparent); }
+.stApp [data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]) { background: color-mix(in srgb, var(--ok) 14%, var(--panel)) !important; border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
 .stApp [data-testid="stMetricValue"], .stApp [data-testid="stMetricLabel"] p { color: var(--fg) !important; }
 .stApp [data-testid="stMetricDelta"] { background: var(--hover) !important; color: var(--muted) !important; }
 .stApp [data-testid="stSpinner"] * { color: var(--muted) !important; }
@@ -206,9 +217,23 @@ def tema_atual():
 
 
 # ---------------- páginas ----------------
+def entrar(senha, rotulo):
+    """Mostra o campo de senha (APP_PASSWORD) até a pessoa acertar; vale para a IA e para o botão de atualizar."""
+    if st.session_state.get("liberado"):
+        return True
+    with st.form(f"senha_{rotulo}", border=False):
+        s = st.text_input(rotulo, type="password")
+        if st.form_submit_button("Entrar", type="primary"):
+            if s == senha:
+                st.session_state.liberado = True
+                st.rerun()
+            st.error("Senha incorreta.")
+    return False
+
+
 def pagina_ia():
     st.html('<h2 class="secao">Sugestão de resposta com IA</h2>')
-    b = base()
+    b = base(versao())
     with st.container(key="ia_card"):
         leg = f"{len(b.leg):,} trechos de legislação." if b.leg else "nenhuma legislação carregada ainda (a IA usará só o histórico)."
         st.html(f'<p style="margin:0;font-size:14px">Cole um novo pedido de acesso à informação. A IA consulta a legislação e as respostas anteriores da '
@@ -220,18 +245,10 @@ def pagina_ia():
             falta = " e ".join(n for n, v in (("BEDROCK_API_KEY", chave), ("APP_PASSWORD", senha)) if not v)
             st.info(f"A IA ainda não está configurada neste app: falta {falta} nos secrets. Os painéis das outras páginas funcionam normalmente.")
             gerador(b, chave, False)
-        elif not st.session_state.get("liberado"):
-            with st.form("senha", border=False):
-                s = st.text_input("Senha de acesso à IA", type="password")
-                if st.form_submit_button("Entrar", type="primary"):
-                    if s == senha:
-                        st.session_state.liberado = True
-                        st.rerun()
-                    st.error("Senha incorreta.")
-        else:
+        elif entrar(senha, "Senha de acesso à IA"):
             gerador(b, chave, True)
 
-    st.iframe(painel_html("dataprev", tema_atual(), "respostas"), height="content")
+    st.iframe(painel_html("dataprev", tema_atual(), "respostas", versao()), height="content")
 
 
 @st.fragment
@@ -296,37 +313,93 @@ def gerador(b, chave, ativa):
 
 
 def pagina_falabr():
-    st.iframe(painel_html("falabr", tema_atual()), height="content")
+    st.iframe(painel_html("falabr", tema_atual(), None, versao()), height="content")
 
 
 def pagina_dataprev():
-    st.iframe(painel_html("dataprev", tema_atual(), "painel"), height="content")
+    st.iframe(painel_html("dataprev", tema_atual(), "painel", versao()), height="content")
 
 
 def pagina_atualizar():
     st.html('<h2 class="secao">Atualizar dados</h2>')
-    i = info_dados()
+    v = versao()
+    i = info_dados(v)
     with st.container(key="upd"):
         c1, c2 = st.columns(2)
         c1.metric("FalaBR (todos os órgãos)", str(i["ano_f"]), f"dados até {ia.dbr(i['ref_f'])}", delta_color="off", delta_arrow="off")
         c2.metric("A Dataprev na LAI", f"{i['anos'][0]}–{i['anos'][1]}", f"dados até {ia.dbr(i['ref_dp'])}", delta_color="off", delta_arrow="off")
-        wf = f"https://github.com/{REPO}/actions/workflows/atualizar-dados.yml"
-        st.markdown(f"""
-Os dados são atualizados **automaticamente toda segunda-feira** por uma rotina no GitHub, que baixa os arquivos abertos da CGU
-(pedidos, recursos e Busca LAI do ano corrente), processa e grava no repositório. O app é reimplantado sozinho logo depois.
+        st.markdown("Os dados são atualizados **automaticamente toda segunda-feira**: uma rotina baixa os arquivos abertos da CGU "
+                    "(pedidos, recursos e Busca LAI do ano corrente), processa e grava no repositório, e o app passa a usá-los "
+                    "sozinho. Para atualizar antes disso, use o botão abaixo.")
+        token, senha = segredo("GITHUB_TOKEN"), segredo("APP_PASSWORD")
+        if not token or not senha:
+            falta = " e ".join(n for n, x in (("GITHUB_TOKEN", token), ("APP_PASSWORD", senha)) if not x)
+            st.info(f"O botão \"Atualizar agora\" ainda não está configurado neste app: falta {falta} nos secrets. "
+                    "A atualização automática de segunda-feira continua funcionando.")
+        elif entrar(senha, "Senha para atualizar os dados"):
+            atualizacao(token)
 
-**Para atualizar agora:**
-1. Abra a [rotina de atualização no GitHub]({wf}) (é preciso ter permissão de escrita no repositório).
-2. Clique em **Run workflow** e aguarde uns minutos.
-3. Recarregue esta página.
-
-**Legislação usada pela IA:** envie os arquivos `.md` ou `.txt` para a pasta
-[`legislacao/`](https://github.com/{REPO}/tree/main/legislacao) do repositório (veja as instruções lá).
-""")
+        st.markdown(f"**Legislação usada pela IA:** envie os arquivos `.md` ou `.txt` para a pasta "
+                    f"[`legislacao/`](https://github.com/{REPO}/tree/main/legislacao) do repositório (veja as instruções lá).")
         st.markdown("**Painel offline** (arquivo único, com IA no navegador):")
         if st.button("Preparar o arquivo para baixar"):
-            with open(arquivos()["unificado"], "rb") as f:
+            with open(arquivos(v)["unificado"], "rb") as f:
                 st.download_button("Baixar painel_lai_unificado.html", f.read(), file_name="painel_lai_unificado.html", mime="text/html")
+
+
+@st.cache_data(ttl=10, show_spinner=False)
+def ultima_rotina(token):
+    return rotina.ultima(REPO, token)
+
+
+def situacao_rotina(token):
+    """(última execução ou None, mensagem de erro ou None, em andamento?)."""
+    try:
+        u = ultima_rotina(token)
+    except rotina.ErroRotina as e:
+        return None, str(e), False
+    disparo = st.session_state.get("disparo")  # o GitHub leva alguns segundos para listar a execução recém-disparada
+    esperando = disparo and time.time() - disparo < 90 and (not u or u["quando"].timestamp() < disparo - 5)
+    return u, None, bool(esperando or (u and u["situacao"] == "andamento"))
+
+
+def atualizacao(token):
+    u, erro, rodando = situacao_rotina(token)
+    if rodando:
+        acompanhar(token)
+        return
+    if st.button("Atualizar agora", type="primary", help="Baixa os arquivos mais recentes da CGU e atualiza os painéis e a base da IA"):
+        try:
+            rotina.disparar(REPO, token)
+        except rotina.ErroRotina as e:
+            st.error(str(e))
+            return
+        st.session_state.disparo = time.time()
+        ultima_rotina.clear()
+        st.rerun()
+    if erro:
+        st.warning(erro)
+    elif u:
+        quando = u["quando"].strftime("%d/%m/%Y às %H:%M")
+        if u["situacao"] == "ok":
+            st.caption(f"Última atualização concluída em {quando}. Quando há dados novos, eles entram no app 1 ou 2 minutos depois do fim; "
+                       "se os números acima não mudaram, recarregue a página.")
+        else:
+            st.warning(f"A última atualização ({quando}) não terminou bem. Tente de novo; se o erro continuar, os detalhes estão "
+                       f"[no GitHub]({u['url']}). Os dados anteriores continuam valendo.")
+
+
+@st.fragment(run_every=15)
+def acompanhar(token):
+    u, erro, rodando = situacao_rotina(token)
+    if rodando:
+        st.info("Atualização em andamento: baixando e processando os arquivos da CGU. Leva uns 5 minutos; "
+                "pode continuar usando o app, esta mensagem se atualiza sozinha.", icon="⏳")
+        if erro:
+            st.caption(erro)
+    else:
+        st.session_state.pop("disparo", None)
+        st.rerun(scope="app")
 
 
 # ---------------- cabeçalho, abas e rodapé ----------------
@@ -337,8 +410,7 @@ PAGINAS = [
     st.Page(pagina_atualizar, title="Atualizar dados", url_path="atualizar"),
 ]
 pg = st.navigation(PAGINAS, position="hidden")
-arquivos()
-dados = info_dados()
+dados = info_dados(versao())
 legendas = ["Busca e sugestão de resposta", f"{dados['ano_f']} · todos os órgãos",
             f"{dados['anos'][0]}–{dados['anos'][1]} · FalaBR + Busca LAI", "Arquivos da CGU"]
 

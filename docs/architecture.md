@@ -97,6 +97,7 @@ flowchart TB
 - **Papel:** `.github/workflows/atualizar-dados.yml` baixa os arquivos da CGU do ano corrente (e do anterior em janeiro e fevereiro), roda o pipeline Python, regenera os HTMLs e faz o commit. O Streamlit Cloud reimplanta sozinho a cada push.
 - **Por que agora:** o disco do Streamlit Cloud é efêmero, então um upload na página se perderia no próximo reinício.
 - **Quando trocar:** no ambiente corporativo, trocar por um agendamento local (cron) que rode o mesmo script.
+- **Atualizar agora pelo app (ADR-014):** o botão da aba "Atualizar dados" dispara a mesma rotina pela API do GitHub, com o segredo `GITHUB_TOKEN` (token fine-grained só deste repositório, permissão Actions: Read and write) e atrás da senha `APP_PASSWORD`. Quem atualiza não precisa de conta no GitHub. O app compara a data dos arquivos de entrada e refaz os painéis e a base da IA quando o commit novo chega.
 
 
 ### HTML único gerado por Python (manter)
@@ -278,6 +279,12 @@ flowchart TB
 - **Tradeoff:** depende de o GitHub conseguir baixar os arquivos da CGU.
 - **Revisar quando:** a CGU bloquear o download automático, ou no ambiente corporativo.
 
+### ADR-014: Botão "Atualizar agora" dispara a rotina do GitHub
+- **Escolha:** o app chama `POST /actions/workflows/atualizar-dados.yml/dispatches` com um token fine-grained guardado nos secrets e acompanha a execução; os caches do app usam a data dos arquivos de entrada como chave.
+- **Por que:** quem atualiza não precisa de acesso ao GitHub, e o resultado fica gravado no repositório (o disco do Streamlit Cloud é efêmero, então processar dentro do app se perderia no próximo reinício).
+- **Tradeoff:** o token vence e precisa ser trocado; leva uns 5 minutos até os dados novos aparecerem.
+- **Revisar quando:** no ambiente corporativo com disco permanente, onde processar no próprio servidor fica mais simples.
+
 ## Changelog
 
 | Data | Motivo | Mudanças |
@@ -287,6 +294,7 @@ flowchart TB
 | 2026-12-14 | V3 implementada e testada | casca_template.html + gerar_unificado.py; módulo de IA carregado antes do script principal (senão ficava fora do arquivo salvo); base da IA refeita após cada atualização; .gitignore |
 | 2026-12-14 | Pedido do usuário | "Atualizar dados" virou a 4ª aba (seção da casca); rodapé "Elaborado por: pedro.tamer@dataprev.gov.br" |
 | 2026-12-14 | Migração para Streamlit + GitHub | ADR-012 e ADR-013; Streamlit e Actions saíram de "Não Usar"/"Adicionar Depois"; legislação em `legislacao/` na raiz |
+| 2026-12-14 | Visual do painel HTML no Streamlit e botão "Atualizar agora" | Tema claro/escuro no app; ADR-014 (dispara a rotina pelo app com GITHUB_TOKEN); painéis refeitos quando os dados mudam |
 
 ---
 Para atualizar, rode `/planfirst` de novo.

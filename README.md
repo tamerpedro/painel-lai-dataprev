@@ -10,7 +10,7 @@ Elaborado por: pedro.tamer@dataprev.gov.br
 1. **Pedidos e respostas (IA)**: cole um pedido novo e receba uma sugestão de resposta, com as referências usadas ([H#] respostas anteriores, [L#] legislação), notas para o respondente, cópia do texto e exportação para Word. O aviso "A IA pode cometer erros" é obrigatório.
 2. **FalaBR**: pedidos de todos os órgãos no ano corrente.
 3. **A Dataprev na LAI**: série histórica da Dataprev (2012 em diante), recursos e lista de pedidos e respostas.
-4. **Atualizar dados**: datas dos dados, atualização manual e o painel offline em arquivo único.
+4. **Atualizar dados**: datas dos dados, botão "Atualizar agora" (dispara a rotina do GitHub; pede a senha) e o painel offline em arquivo único.
 
 ## Onde fica cada coisa
 
@@ -31,10 +31,17 @@ No Streamlit Cloud: **App settings → Secrets** (modelo em `.streamlit/secrets.
 
 ```toml
 BEDROCK_API_KEY = "..."   # chave da API do AWS Bedrock (endpoint compatível com OpenAI, sa-east-1, modelo zai.glm-5)
-APP_PASSWORD = "..."      # senha que os respondentes digitam para usar a IA
+APP_PASSWORD = "..."      # senha que os respondentes digitam para usar a IA e o botão "Atualizar agora"
+GITHUB_TOKEN = "..."      # opcional: libera o botão "Atualizar agora" (dispara a rotina de atualização)
 ```
 
-Sem os dois, as páginas de painel funcionam e a IA fica desligada. Em outro ambiente, use variáveis de ambiente com os mesmos nomes.
+Sem `BEDROCK_API_KEY` e `APP_PASSWORD`, as páginas de painel funcionam e a IA fica desligada.
+
+**Como criar o `GITHUB_TOKEN`** (uma vez): no GitHub, *Settings → Developer settings → Personal access tokens →
+Fine-grained tokens → Generate new token*. Em *Repository access* escolha **Only select repositories** e marque só
+este repositório; em *Permissions → Repository permissions* dê **Actions: Read and write** (o resto fica em "No access").
+O token só consegue disparar e consultar a rotina `atualizar-dados.yml`; ele não lê nem altera o código. Quando o
+token vencer, gere outro e troque nos Secrets. Em outro ambiente, use variáveis de ambiente com os mesmos nomes.
 
 ## Rodar localmente
 
