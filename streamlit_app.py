@@ -108,7 +108,7 @@ CSS = """
 [data-testid="stHeader"] { background: transparent !important; }
 [data-testid="stHeader"] button, [data-testid="stHeader"] a, [data-testid="stToolbar"] * { color: var(--fg) !important; }
 [data-testid="stDecoration"] { display: none !important; }
-.block-container, [data-testid="stMainBlockContainer"] { max-width: 1232px; padding-top: 1.6rem !important; padding-bottom: 1rem !important; }
+.block-container, [data-testid="stMainBlockContainer"] { max-width: 1232px; padding-top: 3.6rem !important; padding-bottom: 1rem !important; }
 .stApp p, .stApp li, .stApp label, .stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp h5, .stApp [data-testid="stMarkdownContainer"] { color: var(--fg); }
 .stApp a { color: var(--accent); }
 [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p, .muted { color: var(--muted) !important; }
