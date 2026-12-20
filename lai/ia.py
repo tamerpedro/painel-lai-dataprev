@@ -244,28 +244,87 @@ def sem_resposta(resposta, n):
     return [k for k in (range(1, n + 1) if isinstance(n, int) else n) if k not in vistos]
 
 
+def _inicios(pedido):
+    """Posição de início de cada pergunta da sequência numerada 1, 2, 3…"""
+    out, esperado = [], 1
+    for mt in RE_PERG.finditer(pedido or ""):
+        if int(mt.group(1)) == esperado:
+            ini = mt.start(1)
+            out.append(ini - 1 if ini > 0 and pedido[ini - 1] == "(" else ini)
+            esperado += 1
+    return out
+
+
+def fecho(pedido):
+    """True se, depois da última pergunta numerada, o pedido continua com outros pedidos: uma nova numeração
+    (ex.: pedido subsidiário "1. … 2. …") ou um trecho final bem mais longo que as perguntas."""
+    n = perguntas(pedido)
+    if not n:
+        return False
+    ini = _inicios(pedido)
+    cauda = pedido[ini[-1]:]
+    if any(mt.group(1) == "1" for mt in RE_PERG.finditer(cauda)):
+        return True
+    tams = sorted(ini[k + 1] - ini[k] for k in range(n - 1))
+    return len(cauda) > max(400, 4 * tams[len(tams) // 2])
+
+
+def aviso_fecho(n):
+    return (f"ATENÇÃO: depois da pergunta {n}, o pedido continua com outros pedidos ou condições (por exemplo, um pedido "
+            f"subsidiário com numeração própria). Atenda também a eles, depois do item {n}, num trecho à parte com a numeração "
+            f"desse trecho, sem renumerar as perguntas principais.")
+
+
+RE_ANEXO = re.compile(r"(?i)\b(?:em|como) anexos?\b|\banexad[oa]s?\b|\bsegue(?:m)? anex")
+
+
+def anexos(resposta):
+    """Itens da minuta que dizem que algo segue em anexo sem o marcador [COMPLETAR] do arquivo; 0 = minuta sem itens
+    numerados. O respondente precisa conferir se o arquivo existe."""
+    itens = list(re.finditer(r"(?ms)^[ \t]*(\d{1,3})[ \t]*[).\-–:º°](.*?)(?=^[ \t]*\d{1,3}[ \t]*[).\-–:º°]|\Z)", resposta or ""))
+    partes = [(int(mt.group(1)), mt.group(2)) for mt in itens] or [(0, resposta or "")]
+    return list(dict.fromkeys(k for k, t in partes if RE_ANEXO.search(t) and not RE_COMPLETAR.search(t)))
+
+
+RE_SECAO = re.compile(r"\s(?:_{5,}\s*(?:[IVXLC]{1,6}\s*[–-]\s+)?|[IVXLC]{1,6}\s*[–-]\s+(?=[A-ZÀ-Ú]))")
+
+
+def _secao(texto):
+    """Título da última seção ("VII – Auditorias") que aparece no texto, sem os traços de separação."""
+    t = None
+    for mt in re.finditer(r"(?:^|\s)([IVXLC]{1,6}\s*[–-]\s+[A-ZÀ-Ú][^\n]*?)(?=\s+\(?\d{1,3}\s*[).\-–]\s|\s*$)", texto or ""):
+        t = re.sub(r"\s*_{3,}.*$", "", mt.group(1)).strip()
+    return t or ""
+
+
 def dividir(pedido):
     """Pedido com LIM['blocoMin'] ou mais perguntas numeradas -> blocos [{i, m, n, de, ate, texto}], cada um com a
     abertura do pedido (contexto) e as suas perguntas com a numeração original; [] se não precisar dividir."""
     n = perguntas(pedido)
     if n < LIM["blocoMin"]:
         return []
-    inicios, esperado = [], 1
-    for mt in RE_PERG.finditer(pedido):
-        if int(mt.group(1)) == esperado:
-            ini = mt.start(1)
-            if ini > 0 and pedido[ini - 1] == "(":
-                ini -= 1
-            inicios.append(ini)
-            esperado += 1
+    inicios = _inicios(pedido)
     abertura = pedido[: inicios[0]].strip()
     itens = [pedido[inicios[k]: inicios[k + 1] if k + 1 < n else len(pedido)].strip() for k in range(n)]
+    # Título de seção colado no fim de uma pergunta ("… 4. Histórico. ____ II – Arquitetura") vai para a pergunta
+    # seguinte, e cada bloco leva o título da seção em que começa.
+    secoes, secao, com_titulo = [], _secao(abertura), set()
+    for k in range(n):
+        mt = RE_SECAO.search(itens[k], 3) if k + 1 < n else None
+        secoes.append(secao)
+        if mt:
+            titulo = itens[k][mt.start():].strip()
+            itens[k] = itens[k][: mt.start()].strip()
+            itens[k + 1] = titulo + "\n" + itens[k + 1]
+            secao = _secao(titulo)
+            com_titulo.add(k + 1)
     tam = math.ceil(n / min(LIM["blocoMax"], math.ceil(n / LIM["blocoTam"])))
     out = []
     for de in range(1, n + 1, tam):
         ate = min(n, de + tam - 1)
+        sec = secoes[de - 1] if de > 1 and de - 1 not in com_titulo else ""
         out.append({"i": len(out) + 1, "n": n, "de": de, "ate": ate,
-                    "texto": (abertura + "\n\n" if abertura else "") + "\n".join(itens[de - 1: ate])})
+                    "texto": (abertura + "\n\n" if abertura else "") + (f"(seção do pedido: {sec})\n" if sec else "") + "\n".join(itens[de - 1: ate])})
     for b in out:
         b["m"] = len(out)
     return out
@@ -401,12 +460,16 @@ class Base:
                       + ("Comece com a saudação e uma frase de introdução; não escreva encerramento nem assinatura." if b["i"] == 1 else
                          "Não escreva saudação nem introdução; termine com o encerramento e a assinatura." if b["i"] == b["m"] else
                          "Não escreva saudação, introdução, encerramento nem assinatura: só os itens.")]
+            if b["i"] == b["m"] and fecho(pedido):
+                partes.append(aviso_fecho(b["n"]))
         else:
             partes = [f"NOVO PEDIDO RECEBIDO:\n{pedido}\n"]
         if bloco:
             pass  # a instrução do bloco já diz quais perguntas responder
         elif n:
             partes.append(f"ATENÇÃO: o pedido tem {n} perguntas numeradas (1 a {n}). Responda a todas, na mesma ordem e com a mesma numeração.")
+            if fecho(pedido):
+                partes.append(aviso_fecho(n))
         elif (pedido or "").count("?") >= MIN_PERGUNTAS:
             partes.append("ATENÇÃO: o pedido tem várias perguntas. Responda a cada uma, em itens numerados na ordem em que aparecem.")
         partes.append("TRECHOS DE LEGISLAÇÃO (use só os que se aplicam ao pedido):" + ("" if leg else "\n(nenhum trecho de legislação pertinente encontrado)"))
@@ -554,12 +617,22 @@ def gerar(msg, refs, chave, sessao=requests, pedido="", nums=None):
         msgs += [{"role": "assistant", "content": txt or "(vazio)"}, {"role": "user", "content": pedido_correcao(probs)}]
 
 
+def itens_uniformes(resposta, de, ate):
+    """Mesmo formato de item em todos os blocos ("12) …") e uma linha em branco entre os itens do bloco."""
+    def um(mt):
+        k = int(mt.group(2))
+        return f"\n\n{k}) " if de <= k <= ate else mt.group(0)
+    return re.sub(r"(?:^|\n+)[ \t]*()(\d{1,3})[ \t]*[.)][ \t]+", um, resposta).lstrip("\n")
+
+
 def consolidar(res, n):
-    """Junta os blocos numa minuta só: itens na ordem, referências renumeradas sem repetição ([H#]/[L#] de cada bloco
-    viram as etiquetas da lista única), fundamentação sem linhas repetidas, notas marcadas com as perguntas do bloco
-    e as perguntas sem resposta. res = [{bloco, refs, resposta, fundamentacao, notas, problemas, tentativas, erro?}]."""
+    """Junta os blocos numa minuta só: itens na ordem e no mesmo formato, referências renumeradas sem repetição
+    ([H#]/[L#] de cada bloco viram as etiquetas da lista única), fundamentação com uma linha por fonte, notas sem
+    repetição (com as perguntas a que se referem), uma linha de "Base:" e uma de "Perguntas sem base:", e as
+    perguntas sem resposta. res = [{bloco, refs, resposta, fundamentacao, notas, problemas, tentativas, erro?}]."""
     novas, chaves, conta, probs = [], {}, {"H": 0, "L": 0}, []
-    resp, fund, notas, vistas = [], [], [], set()
+    resp, fund, notas, vistas = [], [], {}, set()
+    pos_tag, tambem, base, sem_base = {}, {}, {}, set()
     for r in res:
         b, mapa = r["bloco"], {}
         for ref in r["refs"]:
@@ -581,22 +654,56 @@ def consolidar(res, n):
         faixa = f"perguntas {b['de']}–{b['ate']}"
         if r.get("erro"):
             resp.append(f"[COMPLETAR: respostas às perguntas {b['de']} a {b['ate']}]")
-            notas.append(f"- ({faixa}) a IA não respondeu este bloco: {r['erro']}")
+            notas.setdefault(f"a IA não respondeu este bloco: {r['erro']}", set()).update(range(b["de"], b["ate"] + 1))
             continue
         if r["resposta"].strip():
-            resp.append(r["resposta"].strip())
+            resp.append(itens_uniformes(r["resposta"].strip(), b["de"], b["ate"]))
+        # fundamentação: uma linha por fonte (a primeira descrição), com as outras faixas de perguntas em que foi usada
         for linha in retag(r["fundamentacao"]).splitlines():
-            if linha.strip() and linha.strip() not in vistas:
-                vistas.add(linha.strip())
-                fund.append(linha.strip())
+            t = linha.strip()
+            mt = re.match(r"^(?:[-•*]\s*)?\[((?:H|L)\d+\??)\]", t)
+            if not t or (t in vistas and not mt):
+                continue
+            vistas.add(t)
+            if mt and mt.group(1) in pos_tag:
+                k = pos_tag[mt.group(1)]
+                if fund[k][1] != b["de"]:
+                    tambem.setdefault(k, set()).update(range(b["de"], b["ate"] + 1))
+                continue
+            if mt:
+                pos_tag[mt.group(1)] = len(fund)
+            fund.append((t, b["de"]))
+        # notas: "Base:" e "Perguntas sem base:" de todos os blocos viram uma linha só cada
         for linha in retag(r["notas"]).splitlines():
-            if linha.strip():
-                notas.append(f"- ({faixa}) " + re.sub(r"^[-•*]\s*", "", linha.strip()))
+            t = re.sub(r"^[-•*]\s*", "", linha.strip())
+            if not t:
+                continue
+            mb = re.match(r"(?i)^base\s*:\s*(suficiente|parcial|insuficiente)\b[\s.;:,—–-]*(.*)$", t)
+            ms = re.match(r"(?i)^perguntas? sem base\s*:\s*(.*)$", t)
+            if mb:
+                base.setdefault(mb.group(1).lower(), set()).update(range(b["de"], b["ate"] + 1))
+                t = mb.group(2).strip()
+            elif ms:
+                lista = re.split(r"\s[—–-]\s|\.\s|;\s", ms.group(1))[0]
+                for x, y in re.findall(r"(\d{1,3})(?:\s*(?:a|até|–|-)\s*(\d{1,3}))?", lista):
+                    sem_base.update(k for k in range(int(x), int(y or x) + 1) if b["de"] <= k <= b["ate"])
+                t = ""
+            if t:  # a mesma nota em vários blocos aparece uma vez, com todas as perguntas a que se refere
+                notas.setdefault(t, set()).update(range(b["de"], b["ate"] + 1))
         # as perguntas que faltaram aparecem uma vez só, em "faltando", para o pedido todo
         probs += [f"bloco {b['i']} ({faixa}): {p}" for p in r["problemas"] if not p.startswith("faltou responder")]
         if estranhas:
             probs.append(f"bloco {b['i']} ({faixa}): citou {', '.join('[' + t + ']' for t in dict.fromkeys(estranhas))}, que não estavam entre as fontes enviadas")
+    fund = [t + (f" Também usada nas perguntas {faixas(tambem[k])}." if k in tambem else "") for k, (t, _) in enumerate(fund)]
+    topo = []
+    if base:
+        topo.append("- Base: " + "; ".join(f"{nivel} nas perguntas {faixas(base[nivel])}"
+                                            for nivel in ("suficiente", "parcial", "insuficiente") if nivel in base) + ".")
+    if sem_base:
+        topo.append(f"- Perguntas sem base: {faixas(sem_base)}.")
+    notas = topo + [f"- (perguntas {faixas(nums)}) {t}" for t, nums in notas.items()]
     resposta, fundamentacao, notas_txt = "\n\n".join(resp), "\n".join(fund), "\n".join(notas)
+    resposta = re.sub(r"\n+(?=(?:atenciosamente|cordialmente|respeitosamente)\b)", "\n\n", resposta, flags=re.I)
     if len(re.findall(r"(?im)^\s*(?:atenciosamente|cordialmente|respeitosamente)\b", resposta)) > 1:
         probs.append("a minuta juntada tem mais de um encerramento ou assinatura; deixe só o do fim")
     return {"texto": f"RESPOSTA AO CIDADÃO:\n{resposta}\n\nFUNDAMENTAÇÃO (uso interno):\n{fundamentacao}\n\nNOTAS PARA O RESPONDENTE:\n{notas_txt}",

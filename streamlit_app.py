@@ -302,7 +302,8 @@ def gerador(b, chave, ativa):
             cit, inventadas = ia.citadas(g["texto"], refs)
             st.session_state.ult = {"pedido": pedido.strip(), "resposta": g["resposta"], "fundamentacao": g["fundamentacao"], "notas": g["notas"],
                                     "refs": refs, "cit": cit, "inventadas": inventadas, "problemas": g["problemas"], "faltando": g["faltando"],
-                                    "legal": b.conferir(g["resposta"] + "\n" + g["fundamentacao"], refs), "blocos": g["blocos"]}
+                                    "legal": b.conferir(g["resposta"] + "\n" + g["fundamentacao"], refs), "blocos": g["blocos"],
+                                    "anexos": ia.anexos(g["resposta"])}
 
     u = st.session_state.get("ult")
     if not u:
@@ -316,6 +317,9 @@ def gerador(b, chave, ativa):
         st.warning("Atenção: " + "; ".join(u["problemas"]) + ". Revise ou gere de novo.")
     if u.get("faltando") and not any(p.startswith("faltou responder") for p in u.get("problemas", [])):
         st.warning(f"Perguntas sem resposta numerada na minuta: {ia.faixas(u['faltando'])}.")
+    if u.get("anexos"):
+        st.warning(("A minuta diz que segue anexo" + ("" if u["anexos"] == [0] else f" nos itens {ia.faixas(u['anexos'])}")
+                    + ": confirme que o arquivo existe e anexe-o, ou ajuste o texto."))
     if not cit:
         st.warning("A IA não indicou nenhuma referência válida. Revise com atenção redobrada.")
     if u["inventadas"]:

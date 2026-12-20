@@ -176,22 +176,68 @@
   }
   // Pedido com LIM.blocoMin ou mais perguntas numeradas -> blocos [{i, m, n, de, ate, texto}], cada um com a abertura
   // do pedido (contexto) e as suas perguntas com a numeração original; [] se não precisar dividir.
+  // Posição de início de cada pergunta da sequência numerada 1, 2, 3…
+  function inicios(pedido) {
+    const out = []; let esperado = 1;
+    for (const m of (pedido || '').matchAll(RE_PERG)) if (+m[1] === esperado) {
+      const ini = m.index + m[0].search(/\d/);
+      out.push(ini > 0 && pedido[ini - 1] === '(' ? ini - 1 : ini); esperado++;
+    }
+    return out;
+  }
+  // true se, depois da última pergunta numerada, o pedido continua com outros pedidos: uma nova numeração
+  // (ex.: pedido subsidiário "1. … 2. …") ou um trecho final bem mais longo que as perguntas.
+  function fecho(pedido) {
+    const n = perguntas(pedido);
+    if (!n) return false;
+    const ini = inicios(pedido), cauda = pedido.slice(ini[ini.length - 1]);
+    if ([...cauda.matchAll(RE_PERG)].some((m) => m[1] === '1')) return true;
+    const tams = []; for (let k = 0; k < n - 1; k++) tams.push(ini[k + 1] - ini[k]);
+    tams.sort((a, b) => a - b);
+    return cauda.length > Math.max(400, 4 * tams[Math.floor(tams.length / 2)]);
+  }
+  const avisoFecho = (n) => `ATENÇÃO: depois da pergunta ${n}, o pedido continua com outros pedidos ou condições (por exemplo, um pedido ` +
+    `subsidiário com numeração própria). Atenda também a eles, depois do item ${n}, num trecho à parte com a numeração ` +
+    'desse trecho, sem renumerar as perguntas principais.';
+  const RE_ANEXO = /\b(?:em|como) anexos?\b|\banexad[oa]s?\b|\bsegue(?:m)? anex/i;
+  // Itens da minuta que dizem que algo segue em anexo sem o marcador [COMPLETAR] do arquivo; 0 = minuta sem itens numerados.
+  function anexos(resposta) {
+    const itens = [...(resposta || '').matchAll(/^[ \t]*(\d{1,3})[ \t]*[).\-–:º°]([\s\S]*?)(?=^[ \t]*\d{1,3}[ \t]*[).\-–:º°]|(?![\s\S]))/gm)];
+    const partes = itens.length ? itens.map((m) => [+m[1], m[2]]) : [[0, resposta || '']];
+    return [...new Set(partes.filter(([, t]) => RE_ANEXO.test(t) && !/\[COMPLETAR[^\]]*\]/i.test(t)).map(([k]) => k))];
+  }
+  const RE_SECAO = /\s(?:_{5,}\s*(?:[IVXLC]{1,6}\s*[–-]\s+)?|[IVXLC]{1,6}\s*[–-]\s+(?=[A-ZÀ-Ú]))/g;
+  // Título da última seção ("VII – Auditorias") que aparece no texto, sem os traços de separação.
+  function secaoDe(texto) {
+    let t = null;
+    for (const m of (texto || '').matchAll(/(?:^|\s)([IVXLC]{1,6}\s*[–-]\s+[A-ZÀ-Ú][^\n]*?)(?=\s+\(?\d{1,3}\s*[).\-–]\s|\s*$)/g)) t = m[1].replace(/\s*_{3,}[\s\S]*$/, '').trim();
+    return t || '';
+  }
   function dividir(pedido) {
     const n = perguntas(pedido);
     if (n < LIM.blocoMin) return [];
-    const inicios = []; let esperado = 1;
-    for (const m of pedido.matchAll(RE_PERG)) if (+m[1] === esperado) {
-      let ini = m.index + m[0].search(/\d/);
-      if (ini > 0 && pedido[ini - 1] === '(') ini--;
-      inicios.push(ini); esperado++;
+    const ini = inicios(pedido);
+    const abertura = pedido.slice(0, ini[0]).trim();
+    const itens = ini.map((x, k) => pedido.slice(x, k + 1 < n ? ini[k + 1] : pedido.length).trim());
+    // Título de seção colado no fim de uma pergunta vai para a pergunta seguinte; cada bloco leva o título da seção em que começa.
+    const secoes = [], comTitulo = new Set(); let secao = secaoDe(abertura);
+    for (let k = 0; k < n; k++) {
+      let mt = null;
+      if (k + 1 < n) { RE_SECAO.lastIndex = 3; mt = RE_SECAO.exec(itens[k]); }
+      secoes.push(secao);
+      if (mt) {
+        const titulo = itens[k].slice(mt.index).trim();
+        itens[k] = itens[k].slice(0, mt.index).trim();
+        itens[k + 1] = titulo + '\n' + itens[k + 1];
+        secao = secaoDe(titulo); comTitulo.add(k + 1);
+      }
     }
-    const abertura = pedido.slice(0, inicios[0]).trim();
-    const itens = inicios.map((ini, k) => pedido.slice(ini, k + 1 < n ? inicios[k + 1] : pedido.length).trim());
     const tam = Math.ceil(n / Math.min(LIM.blocoMax, Math.ceil(n / LIM.blocoTam)));
     const out = [];
     for (let de = 1; de <= n; de += tam) {
       const ate = Math.min(n, de + tam - 1);
-      out.push({i: out.length + 1, n, de, ate, texto: (abertura ? abertura + '\n\n' : '') + itens.slice(de - 1, ate).join('\n')});
+      const sec = de > 1 && !comTitulo.has(de - 1) ? secoes[de - 1] : '';
+      out.push({i: out.length + 1, n, de, ate, texto: (abertura ? abertura + '\n\n' : '') + (sec ? `(seção do pedido: ${sec})\n` : '') + itens.slice(de - 1, ate).join('\n')});
     }
     out.forEach((b) => { b.m = out.length; });
     return out;
@@ -288,8 +334,12 @@
         (b.i === 1 ? 'Comece com a saudação e uma frase de introdução; não escreva encerramento nem assinatura.'
           : b.i === b.m ? 'Não escreva saudação nem introdução; termine com o encerramento e a assinatura.'
             : 'Não escreva saudação, introdução, encerramento nem assinatura: só os itens.')];
+      if (b.i === b.m && fecho(pedido)) partes.push(avisoFecho(b.n));
     } else partes = [`NOVO PEDIDO RECEBIDO:\n${pedido}\n`];
-    if (bloco) { /* a instrução do bloco já diz quais perguntas responder */ } else if (n) partes.push(`ATENÇÃO: o pedido tem ${n} perguntas numeradas (1 a ${n}). Responda a todas, na mesma ordem e com a mesma numeração.`);
+    if (bloco) { /* a instrução do bloco já diz quais perguntas responder */ } else if (n) {
+      partes.push(`ATENÇÃO: o pedido tem ${n} perguntas numeradas (1 a ${n}). Responda a todas, na mesma ordem e com a mesma numeração.`);
+      if (fecho(pedido)) partes.push(avisoFecho(n));
+    }
     else if ((pedido.match(/\?/g) || []).length >= MIN_PERGUNTAS) partes.push('ATENÇÃO: o pedido tem várias perguntas. Responda a cada uma, em itens numerados na ordem em que aparecem.');
     partes.push('TRECHOS DE LEGISLAÇÃO (use só os que se aplicam ao pedido):' + (leg.length ? '' : '\n(nenhum trecho de legislação pertinente encontrado)'));
     for (const r of leg) partes.push(`[${r.tag}] ${r.l.norma}${r.l.artigo ? ' — ' + r.l.artigo : ''}\nMotivo da seleção: ${r.motivos.join('; ')}\n${corta(r.l.texto, LIM.legTexto)}`);
@@ -376,9 +426,14 @@
   // Junta os blocos numa minuta só: itens na ordem, referências renumeradas sem repetição ([H#]/[L#] de cada bloco
   // viram as etiquetas da lista única), fundamentação sem linhas repetidas, notas marcadas com as perguntas do bloco
   // e as perguntas sem resposta. res = [{bloco, refs, resposta, fundamentacao, notas, problemas, tentativas, erro?}].
+  // Mesmo formato de item em todos os blocos ("12) …") e uma linha em branco entre os itens do bloco.
+  const itensUniformes = (resposta, de, ate) => resposta.replace(/(?:^|\n+)[ \t]*(\d{1,3})[ \t]*[.)][ \t]+/g,
+    (m, k) => (+k >= de && +k <= ate ? `\n\n${+k}) ` : m)).replace(/^\n+/, '');
   function consolidar(res, n) {
     const novas = [], chaves = new Map(), conta = {H: 0, L: 0}, vistas = new Set();
-    let probs = []; const resp = [], fund = [], notas = [];
+    let probs = []; const resp = [], fund = [], notas = new Map(), posTag = new Map(), tambem = new Map(), base = new Map(), semBase = new Set();
+    const faixaNums = (b) => Array.from({length: b.ate - b.de + 1}, (_, k) => b.de + k);
+    const junta = (m, k, nums) => { if (!m.has(k)) m.set(k, new Set()); nums.forEach((x) => m.get(k).add(x)); };
     for (const r of res) {
       const b = r.bloco, mapa = new Map();
       for (const ref of r.refs) {
@@ -391,17 +446,44 @@
       const faixa = `perguntas ${b.de}–${b.ate}`;
       if (r.erro) {
         resp.push(`[COMPLETAR: respostas às perguntas ${b.de} a ${b.ate}]`);
-        notas.push(`- (${faixa}) a IA não respondeu este bloco: ${r.erro}`);
+        junta(notas, `a IA não respondeu este bloco: ${r.erro}`, faixaNums(b));
         continue;
       }
-      if (r.resposta.trim()) resp.push(r.resposta.trim());
-      for (const l of retag(r.fundamentacao).split('\n')) { const t = l.trim(); if (t && !vistas.has(t)) { vistas.add(t); fund.push(t); } }
-      for (const l of retag(r.notas).split('\n')) if (l.trim()) notas.push(`- (${faixa}) ` + l.trim().replace(/^[-•*]\s*/, ''));
+      if (r.resposta.trim()) resp.push(itensUniformes(r.resposta.trim(), b.de, b.ate));
+      // fundamentação: uma linha por fonte (a primeira descrição), com as outras perguntas em que foi usada
+      for (const l of retag(r.fundamentacao).split('\n')) {
+        const t = l.trim(), mt = t.match(/^(?:[-•*]\s*)?\[((?:H|L)\d+\??)\]/);
+        if (!t || (vistas.has(t) && !mt)) continue;
+        vistas.add(t);
+        if (mt && posTag.has(mt[1])) { const k = posTag.get(mt[1]); if (fund[k][1] !== b.de) junta(tambem, k, faixaNums(b)); continue; }
+        if (mt) posTag.set(mt[1], fund.length);
+        fund.push([t, b.de]);
+      }
+      // notas: "Base:" e "Perguntas sem base:" de todos os blocos viram uma linha só cada
+      for (const l of retag(r.notas).split('\n')) {
+        let t = l.trim().replace(/^[-•*]\s*/, '');
+        if (!t) continue;
+        const mb = t.match(/^base\s*:\s*(suficiente|parcial|insuficiente)\b[\s.;:,—–-]*(.*)$/i), ms = t.match(/^perguntas? sem base\s*:\s*(.*)$/i);
+        if (mb) { junta(base, mb[1].toLowerCase(), faixaNums(b)); t = mb[2].trim(); }
+        else if (ms) {
+          const lista = ms[1].split(/\s[—–-]\s|\.\s|;\s/)[0];
+          for (const m of lista.matchAll(/(\d{1,3})(?:\s*(?:a|até|–|-)\s*(\d{1,3}))?/g)) for (let k = +m[1]; k <= +(m[2] || m[1]); k++) if (k >= b.de && k <= b.ate) semBase.add(k);
+          t = '';
+        }
+        if (t) junta(notas, t, faixaNums(b)); // a mesma nota em vários blocos aparece uma vez, com todas as perguntas a que se refere
+      }
       // as perguntas que faltaram aparecem uma vez só, em "faltando", para o pedido todo
       probs = probs.concat(r.problemas.filter((p) => !p.startsWith('faltou responder')).map((p) => `bloco ${b.i} (${faixa}): ${p}`));
       if (estranhas.length) probs.push(`bloco ${b.i} (${faixa}): citou ${[...new Set(estranhas)].map((t) => '[' + t + ']').join(', ')}, que não estavam entre as fontes enviadas`);
     }
-    const resposta = resp.join('\n\n'), fundamentacao = fund.join('\n'), notasTxt = notas.join('\n');
+    const fundL = fund.map(([t], k) => t + (tambem.has(k) ? ` Também usada nas perguntas ${faixas(tambem.get(k))}.` : ''));
+    const topo = [];
+    if (base.size) topo.push('- Base: ' + ['suficiente', 'parcial', 'insuficiente'].filter((x) => base.has(x)).map((x) => `${x} nas perguntas ${faixas(base.get(x))}`).join('; ') + '.');
+    if (semBase.size) topo.push(`- Perguntas sem base: ${faixas(semBase)}.`);
+    const notasL = topo.concat([...notas].map(([t, nums]) => `- (perguntas ${faixas(nums)}) ${t}`));
+    let resposta = resp.join('\n\n');
+    const fundamentacao = fundL.join('\n'), notasTxt = notasL.join('\n');
+    resposta = resposta.replace(/\n+(?=(?:atenciosamente|cordialmente|respeitosamente)\b)/gi, '\n\n');
     if ((resposta.match(/^\s*(?:atenciosamente|cordialmente|respeitosamente)\b/gim) || []).length > 1) probs.push('a minuta juntada tem mais de um encerramento ou assinatura; deixe só o do fim');
     return {texto: `RESPOSTA AO CIDADÃO:\n${resposta}\n\nFUNDAMENTAÇÃO (uso interno):\n${fundamentacao}\n\nNOTAS PARA O RESPONDENTE:\n${notasTxt}`,
       resposta, fundamentacao, notas: notasTxt, problemas: probs, tentativas: res.reduce((a, r) => a + (r.tentativas || 0), 0),
@@ -541,6 +623,8 @@
       const falta = semResposta(resposta, nPerg);
       if (falta.length) msgs.push(`Perguntas sem resposta numerada na minuta: ${faixas(falta)}.`);
     }
+    const anx = anexos(resposta);
+    if (anx.length) msgs.push('A minuta diz que segue anexo' + (anx[0] === 0 ? '' : ` nos itens ${faixas(anx)}`) + ': confirme que o arquivo existe e anexe-o, ou ajuste o texto.');
     if (!citadas.size) msgs.push('A IA não indicou nenhuma referência válida. Revise com atenção redobrada.');
     if (inventadas.length) msgs.push(`A IA citou ${inventadas.join(', ')}, que não estão entre as fontes enviadas: confira e remova essas marcações.`);
     const leg = conferir(resposta + '\n' + fundamentacao, refs);
@@ -683,5 +767,5 @@
   // window.Painel só existe depois do script principal, que vem depois deste.
   if (window.Painel) descreverBase(); else document.addEventListener('DOMContentLoaded', descreverBase);
   window.PainelIA = {montar, buscar: (q, k = 8) => { base(); return buscar(IX_H, q, k); }, termos, docx: () => docx(), mostrar, textoCompleto,
-    separar, problemas, conferir, citacoes, gerar, sugerir, dividir, consolidar, perguntas, semResposta, ultimo: () => ULT, base: () => ({n: BASE_N, comRecurso: COM_REC, leg: LEG.length})};
+    separar, problemas, conferir, citacoes, gerar, sugerir, dividir, consolidar, fecho, anexos, perguntas, semResposta, ultimo: () => ULT, base: () => ({n: BASE_N, comRecurso: COM_REC, leg: LEG.length})};
 })();
