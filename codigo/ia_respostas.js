@@ -1,11 +1,17 @@
 // Assistente de respostas LAI (painel V2, modo "respostas").
-// - Busca local (BM25) no histórico de respostas da Dataprev SEM nenhum recurso e na legislação embutida.
+// - Busca local (BM25) no histórico de respostas da Dataprev (com ou sem recurso; os recursos vão junto como informação).
+// - Legislação escolhida pelo mapa temático (temas_legislacao.json), pelos dispositivos citados nas respostas mais parecidas
+//   e, só se faltar, por BM25 no núcleo LAI + Decreto 7.724 + Enunciados. Mesmas regras de lai/ia.py.
+// - A saída é conferida (minuta vazia, genérica ou que só remete a pedidos anteriores → uma nova tentativa) e as
+//   citações legais são comparadas com as fontes enviadas.
 // - Chama a IA direto do navegador (AWS Bedrock, API compatível com OpenAI) com a chave do próprio usuário.
 // - A chave fica só em sessionStorage/localStorage deste navegador: nunca no HTML nem no arquivo salvo.
 (() => {
-  const IA = {url: 'https://bedrock-mantle.sa-east-1.api.aws/v1/chat/completions', modelo: 'zai.glm-5', maxTokens: 2000, timeoutMs: 150000};
+  const IA = {url: 'https://bedrock-mantle.sa-east-1.api.aws/v1/chat/completions', modelo: 'zai.glm-5', maxTokens: 4000, timeoutMs: 150000};
   const PROMPT = /*__PROMPT__*/'';
-  const LIM = {pedido: 4000, hist: 8, leg: 6, histPedido: 900, histResp: 1800, legTexto: 1800, total: 60000};
+  const TEMAS = /*__TEMAS__*/{normas: {}, temas: [], nucleo: [], outraNorma: '$^'};
+  const LIM = {pedido: 4000, hist: 8, histTop: 3, leg: 8, legTema: 5, legPrec: 3, legBusca: 3,
+    histPedido: 900, histResp: 1800, histRespTop: 3500, legTexto: 2000, total: 60000};
   const AVISO = 'A IA pode cometer erros. O respondente é responsável pela revisão e pela versão final da resposta.';
   const CH = 'painel-lai-ia-chave';
 
@@ -68,27 +74,147 @@
     return res.sort((x, y) => y[0] - x[0]).slice(0, k).map(([s, i]) => ({doc: ix.docs[i], score: s}));
   }
 
-  // Base do histórico: só pedidos com decisão, com resposta publicada e SEM NENHUM recurso (FalaBR ou Busca LAI).
-  let IX_H = null, IX_L = null, BASE_N = 0, EXCL_REC = 0;
+  // ---------- legislação: mapa temático e citações ----------
+  const palavras = (s) => ' ' + norm(s).replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+  const NORMAS = TEMAS.normas;
+  const RE_NORMA = Object.entries(NORMAS).filter(([k]) => k !== 'ENUN').map(([k, v]) => [k, new RegExp(v.padrao, 'g')]);
+  const RE_OUTRA = new RegExp(TEMAS.outraNorma, 'g');
+  const RE_ART = /\bart(?:igo)?s?\.?\s*(\d+(?:\s*[oº°])?(?:-[a-z]\b)?(?:\s*(?:,|e)\s*\d+(?:\s*[oº°])?(?:-[a-z]\b)?)*)/g;
+  const RE_NUM = /(\d+)(?:\s*[oº°])?(-[a-z]\b)?/g;
+  const RE_PAR = /^\s*,?\s*(?:caput|§\s*(\d+)|paragrafo unico)/;
+  // Continuação de lista: "arts. 173 da Constituição, 155 da Lei 6.404 e 86, § 4º da Lei 13.303".
+  const RE_CONT = /(?:,|\be\b)\s*(\d+)(?:\s*[oº°])?(-[a-z]\b)?\s*(?:,\s*(?:§\s*(\d+)\s*[oº°]?|inciso\s+[ivxlc]+|[ivxlc]+\b)\s*)?,?\s*(?:da|do)\s/g;
+  const RE_ENUN = /\benunciados?\s*(?:da\s*)?(?:cgu\s*)?(?:n[oº°.]*\s*)?(\d+)\s*\/\s*(\d{4})/g;
+  const chaveNorma = (nome) => { for (const [k, v] of Object.entries(NORMAS)) if ((nome || '').includes(v.nome)) return k; return null; };
+  const artRotulo = (num, suf) => { const n = +num; return `Art. ${n}${n < 10 ? 'º' : ''}${(suf || '').toUpperCase()}`; };
+  const artBase = (a) => (a || '').replace(/ \(parte \d+\)$/, '').split(' — ')[0].trim();
+  function normaEm(txt, paraTras) {
+    let ach = [];
+    for (const [k, rx] of RE_NORMA) for (const m of txt.matchAll(rx)) ach.push([m.index, 0, k]);
+    for (const m of txt.matchAll(RE_OUTRA)) ach.push([m.index, 1, 'OUTRA']);
+    if (!ach.length) return null;
+    ach.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    if (paraTras) ach.reverse();
+    const [pos, , k] = ach[0];
+    if (k === 'OUTRA') {
+      // "Lei nº 12.527" começa com "Lei nº": se uma norma conhecida vem logo depois, é ela.
+      const c = ach.find((a) => a[2] !== 'OUTRA' && a[0] - pos >= 0 && a[0] - pos <= 30);
+      if (c) return c[2];
+    }
+    return k;
+  }
+  // Norma escrita logo antes do artigo ("Lei nº 12.527/2011, art. 22").
+  function colada(tras) {
+    let melhor = null, fim = -1;
+    for (const [k, rx] of RE_NORMA) for (const m of tras.matchAll(rx)) {
+      const e = m.index + m[0].length;
+      if (e > fim && /^[^a-z]{0,14}$/.test(tras.slice(e))) { melhor = k; fim = e; }
+    }
+    return melhor;
+  }
+  function citacoes(texto) {
+    const t = norm(texto), out = [], vistos = new Set();
+    const arts = [...t.matchAll(RE_ART)];
+    arts.forEach((m, i) => {
+      const mEnd = m.index + m[0].length;
+      const fim = i + 1 < arts.length ? arts[i + 1].index : t.length;
+      const frente = t.slice(mEnd, Math.min(mEnd + 160, fim));
+      const ini = i ? arts[i - 1].index + arts[i - 1][0].length : 0;
+      const tras = t.slice(Math.max(ini, m.index - 60), m.index);
+      const k = colada(tras) || normaEm(frente) || normaEm(tras, true);
+      const nums = [...m[1].matchAll(RE_NUM)];
+      const pm = nums.length === 1 ? frente.match(RE_PAR) : null;
+      const achados = nums.map((n) => [k, n[1], n[2], pm && pm[1] ? pm[1] : null]);
+      if (nums.length === 1 && /^art(?:igo)?s/.test(m[0])) {
+        for (const cm of frente.matchAll(RE_CONT)) {
+          const e = cm.index + cm[0].length, k2 = normaEm(frente.slice(e, e + 80));
+          if (k2) achados.push([k2, cm[1], cm[2] || '', cm[3] || null]);
+        }
+      }
+      for (const [kk, num, suf, par] of achados) {
+        const art = artRotulo(num, suf), ch = kk + '|' + art;
+        if (!vistos.has(ch)) { vistos.add(ch); out.push({norma: kk, artigo: art, par}); }
+      }
+    });
+    for (const m of t.matchAll(RE_ENUN)) {
+      const art = `Enunciado nº ${+m[1]}/${m[2]}`, ch = 'ENUN|' + art;
+      if (!vistos.has(ch)) { vistos.add(ch); out.push({norma: 'ENUN', artigo: art, par: null}); }
+    }
+    return out;
+  }
+  const nomeCitacao = (c) => {
+    if (c.norma === 'ENUN') return c.artigo + ' da CGU';
+    const r = c.norma && NORMAS[c.norma] ? NORMAS[c.norma].rotulo : null;
+    return c.artigo.replace('Art.', 'art.') + (r ? (/^(Decreto|ADCT)/.test(r) ? ' do ' : ' da ') + r : '');
+  };
+
+  // ---------- recursos ----------
+  function recursosDe(p) {
+    const rows = (RP.get(p.id) || []).slice().sort((a, b) => ((a[4] || '') < (b[4] || '') ? -1 : (a[4] || '') > (b[4] || '') ? 1 : 0));
+    if (rows.length) return rows.map((r) => ({inst: r[1], tipo: r[2], decisao: r[3], data: r[4]}));
+    return (p.recursos || []).map((r) => ({inst: r.inst, tipo: r.tipo, decisao: r.decisao, data: r.data}));
+  }
+  const recursosTxt = (rec) => (!rec.length ? 'nenhum registrado' : `${rec.length} — ` + rec.map((r) =>
+    `${r.inst}${r.tipo && r.tipo !== '-' ? ' (' + r.tipo + ')' : ''}: ${r.decisao}${r.data ? ', em ' + dbr(r.data) : ''}`).join('; '));
+  const recursosCurto = (rec) => rec.map((r) => `${r.inst}: ${r.decisao}`).join('; ');
+
+  // Base do histórico: pedidos com decisão e com resposta publicada, COM ou SEM recurso (o recurso não exclui a resposta).
+  let IX_H = null, IX_L = null, BASE_N = 0, COM_REC = 0, RP = new Map(), POR_ART = new Map();
   function base() {
     if (IX_H) return;
     const D = window.Painel.dados();
-    const RP = window.Painel.recursosPorPedido();
+    RP = window.Painel.recursosPorPedido();
     const docs = [];
+    COM_REC = 0;
     for (const a of D.anos.map(String)) for (const p of D.pedidos[a] || []) {
       if (!p.decisao || p.decisao === '(sem decisão)' || (p.resposta || '').trim().length < 40) continue;
-      if ((RP.get(p.id) || []).length > 0 || (p.recursos || []).length > 0) { EXCL_REC++; continue; }
+      if ((RP.get(p.id) || []).length > 0 || (p.recursos || []).length > 0) COM_REC++;
       docs.push(p);
     }
     BASE_N = docs.length;
     IX_H = indice(docs, (p) => `${p.resumo} ${p.resumo} ${p.pedido} ${p.assunto}`);
-    IX_L = indice(LEG, (l) => `${l.norma} ${l.artigo} ${l.texto}`);
+    POR_ART = new Map();
+    LEG.forEach((l, i) => { l._i = i; const ch = chaveNorma(l.norma) + '|' + artBase(l.artigo); if (!POR_ART.has(ch)) POR_ART.set(ch, []); POR_ART.get(ch).push(l); });
+    const nucleo = LEG.filter((l) => TEMAS.nucleo.includes(chaveNorma(l.norma)) && !['', 'Quadro-resumo', 'Observação'].includes(artBase(l.artigo)));
+    IX_L = indice(nucleo, (l) => `${l.norma} ${l.artigo} ${l.texto}`);
   }
-  window.addEventListener('painel-dados-atualizados', () => { IX_H = null; EXCL_REC = 0; descreverBase(); });
+  window.addEventListener('painel-dados-atualizados', () => { IX_H = null; COM_REC = 0; descreverBase(); });
   function descreverBase() {
     base();
-    $('ia-base').textContent = `Base: ${nf.format(BASE_N)} respostas sem recurso (${nf.format(EXCL_REC)} descartadas por terem gerado recurso) e ` +
+    $('ia-base').textContent = `Base: ${nf.format(BASE_N)} respostas anteriores (${nf.format(COM_REC)} delas tiveram recurso, o que é indicado em cada referência) e ` +
       (LEG.length ? `${nf.format(LEG.length)} trechos de legislação.` : 'nenhuma legislação carregada ainda (a IA usará só o histórico).');
+  }
+  function trechos(normaK, artigo, contem, par) {
+    let partes = POR_ART.get(normaK + '|' + artigo) || [];
+    if (contem) { const c = partes.filter((l) => l.texto.includes(contem)); partes = c.length ? c : partes.slice(0, 1); }
+    else if (par) { const rx = new RegExp('§\\s*' + par + '\\b'); const c = partes.filter((l) => rx.test(l.texto)).slice(0, 1); partes = c.length ? c : partes.slice(0, 1); }
+    else partes = partes.slice(0, 1);
+    return partes;
+  }
+  function temasDe(pedido) {
+    const t = palavras(pedido);
+    return TEMAS.temas.filter((tm) => tm.gatilhos.some((g) => t.includes(' ' + palavras(g).trim())));
+  }
+  function escolherLeg(pedido, hist) {
+    const motivos = new Map(), grupos = {T: [], P: [], B: []};
+    const add = (l, motivo, g) => {
+      if (!motivos.has(l._i)) { motivos.set(l._i, [l, []]); grupos[g].push(l._i); }
+      const ms = motivos.get(l._i)[1]; if (!ms.includes(motivo)) ms.push(motivo);
+    };
+    for (const tm of temasDe(pedido)) for (const d of tm.dispositivos) for (const l of trechos(d.norma, d.artigo, d.contem)) add(l, `tema do pedido: ${tm.nome}`, 'T');
+    for (const r of hist.slice(0, LIM.histTop)) for (const c of citacoes(corta(r.p.resposta, LIM.histRespTop))) {
+      if (c.norma && NORMAS[c.norma]) for (const l of trechos(c.norma, c.artigo, null, c.par)) add(l, `citado na resposta anterior [${r.tag}]`, 'P');
+    }
+    const {T, P} = grupos;
+    let ordem = [...T.slice(0, LIM.legTema), ...P.slice(0, LIM.legPrec), ...T.slice(LIM.legTema)].slice(0, LIM.leg);
+    if (!ordem.length) {
+      // Sem tema reconhecido nem citação nos precedentes: completa com a busca textual, só no núcleo
+      // (LAI, Decreto 7.724, Enunciados) e só com trechos próximos do melhor resultado.
+      const ach = buscar(IX_L, pedido, LIM.legBusca);
+      for (const r of ach) if (r.score >= 0.5 * ach[0].score && !motivos.has(r.doc._i)) add(r.doc, 'semelhança de palavras com o pedido (sem tema reconhecido)', 'B');
+      ordem = ordem.concat(grupos.B.filter((i) => !ordem.includes(i)).slice(0, LIM.legBusca));
+    }
+    return ordem.map((i) => motivos.get(i));
   }
 
   // ---------- montagem da consulta ----------
@@ -97,34 +223,57 @@
     const anoAtual = new Date().getFullYear();
     const recencia = (p) => Math.max(0, 1 - (anoAtual - (+String(p.data).slice(0, 4) || 2012)) / 12);
     // BM25 decide a semelhança; entre parecidos, um leve bônus (até 20%) para as respostas mais recentes,
-    // que mostram a área e o formato usados hoje.
+    // que mostram a área e o formato usados hoje. Ter tido recurso não muda a ordem.
     const hist = buscar(IX_H, pedido, LIM.hist * 2).map((r) => ({...r, s: r.score * (1 + 0.2 * recencia(r.doc))}))
-      .sort((x, y) => y.s - x.s).slice(0, LIM.hist).map((r, i) => ({tag: 'H' + (i + 1), tipo: 'H', p: r.doc}));
-    const leg = buscar(IX_L, pedido, LIM.leg).map((r, i) => ({tag: 'L' + (i + 1), tipo: 'L', l: r.doc}));
+      .sort((x, y) => y.s - x.s).slice(0, LIM.hist).map((r, i) => ({tag: 'H' + (i + 1), tipo: 'H', p: r.doc, rec: recursosDe(r.doc)}));
+    const leg = escolherLeg(pedido, hist).map(([l, m], i) => ({tag: 'L' + (i + 1), tipo: 'L', l, motivos: m}));
     const partes = [`NOVO PEDIDO RECEBIDO:\n${pedido}\n`];
-    partes.push('TRECHOS DE LEGISLAÇÃO:' + (leg.length ? '' : '\n(nenhum trecho de legislação disponível)'));
-    for (const r of leg) partes.push(`[${r.tag}] ${r.l.norma}${r.l.artigo ? ' — ' + r.l.artigo : ''}\n${corta(r.l.texto, LIM.legTexto)}`);
-    partes.push('\nRESPOSTAS ANTERIORES DA DATAPREV A PEDIDOS PARECIDOS (todas sem recurso):' + (hist.length ? '' : '\n(nenhuma resposta anterior parecida)'));
-    for (const r of hist) {
+    partes.push('TRECHOS DE LEGISLAÇÃO (use só os que se aplicam ao pedido):' + (leg.length ? '' : '\n(nenhum trecho de legislação pertinente encontrado)'));
+    for (const r of leg) partes.push(`[${r.tag}] ${r.l.norma}${r.l.artigo ? ' — ' + r.l.artigo : ''}\nMotivo da seleção: ${r.motivos.join('; ')}\n${corta(r.l.texto, LIM.legTexto)}`);
+    partes.push('\nRESPOSTAS ANTERIORES DA DATAPREV A PEDIDOS PARECIDOS (em ordem de semelhança; ter havido recurso não indica, por si só, ' +
+      'que a resposta estava errada):' + (hist.length ? '' : '\n(nenhuma resposta anterior parecida)'));
+    hist.forEach((r, i) => {
       const anx = (r.p.anexos || []).filter((x) => /resposta/i.test(x[2] || '')).map((x) => x[0]);
       partes.push(`[${r.tag}] Protocolo ${r.p.prot}, pedido em ${dbr(r.p.data)}, respondido em ${dbr(r.p.dataResp)}, assunto: ${r.p.assunto}, decisão: ${r.p.decisao}\n` +
-        `Pedido: ${corta((r.p.resumo && r.p.resumo !== '-' ? r.p.resumo + ' — ' : '') + r.p.pedido, LIM.histPedido)}\n` +
-        `Resposta (${(r.p.resposta || '').length} caracteres): ${corta(r.p.resposta, LIM.histResp)}` +
-        (anx.length ? `\nArquivos anexados à resposta: ${anx.join(', ')}` : '\nArquivos anexados à resposta: nenhum'));
-    }
+        `Pedido: ${corta((r.p.resumo && r.p.resumo !== '-' ? r.p.resumo + ' — ' : '') + (r.p.pedido || ''), LIM.histPedido)}\n` +
+        `Resposta (${(r.p.resposta || '').length} caracteres): ${corta(r.p.resposta, i < LIM.histTop ? LIM.histRespTop : LIM.histResp)}\n` +
+        `Arquivos anexados à resposta: ${anx.length ? anx.join(', ') : 'nenhum'}\n` +
+        `Recursos: ${recursosTxt(r.rec)}`);
+    });
     let msg = partes.join('\n\n');
     if (msg.length > LIM.total) msg = msg.slice(0, LIM.total);
     return {refs: [...hist, ...leg], msg};
   }
 
+  // ---------- conferência das citações legais ----------
+  function conferir(texto, refs) {
+    base();
+    const env = new Set();
+    for (const r of refs) {
+      if (r.tipo === 'L') env.add(chaveNorma(r.l.norma) + '|' + artBase(r.l.artigo));
+      else for (const c of citacoes(r.p.resposta || '')) env.add(c.norma + '|' + c.artigo);
+    }
+    const av = [];
+    for (const c of citacoes(texto)) {
+      const nome = nomeCitacao(c), a = c.artigo.replace('Art.', 'art.');
+      if (c.norma && NORMAS[c.norma] && env.has(c.norma + '|' + c.artigo)) continue;
+      if (c.norma === null) av.push(`${a}: a norma não foi identificada — indique a norma ou retire a citação.`);
+      else if (c.norma === 'OUTRA') av.push(`${a} de norma que não está na biblioteca de legislação do app — confira o texto oficial ou retire.`);
+      else if (POR_ART.has(c.norma + '|' + c.artigo)) av.push(`${nome}: não estava entre as fontes enviadas à IA — confira o texto e a pertinência.`);
+      else av.push(`${nome}: não foi encontrado no texto da norma — provavelmente incorreto.`);
+    }
+    if (/legisla[cç][aã]o (vigente|aplic[aá]vel|pertinente|em vigor)|normas? (vigentes|aplic[aá]veis)/i.test(texto)) av.push('há fundamento genérico ("legislação vigente/aplicável"): indique o dispositivo ou retire.');
+    return av;
+  }
+
   // ---------- chamada à IA ----------
-  async function chamar(msg) {
+  async function post(mensagens) {
     const k = chave.ler();
     const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), IA.timeoutMs);
     let r;
     try {
       r = await fetch(IA.url, {method: 'POST', signal: ctl.signal, headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + k},
-        body: JSON.stringify({model: IA.modelo, max_tokens: IA.maxTokens, temperature: 0.2, messages: [{role: 'system', content: PROMPT}, {role: 'user', content: msg}]})});
+        body: JSON.stringify({model: IA.modelo, max_tokens: IA.maxTokens, temperature: 0.2, messages: [{role: 'system', content: PROMPT}, ...mensagens]})});
     } catch (e) {
       throw new Error(e.name === 'AbortError' ? 'A IA demorou demais para responder. Tente de novo.' : 'Não foi possível falar com o serviço de IA. Verifique a conexão com a internet.');
     } finally { clearTimeout(t); }
@@ -134,12 +283,29 @@
       if (r.status === 429) throw new Error('Limite de uso da IA atingido. Aguarde um pouco e tente de novo.');
       throw new Error(`O serviço de IA respondeu com erro ${r.status}${det ? ': ' + String(det).slice(0, 200) : ''}.`);
     }
-    const j = await r.json();
-    let txt = (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
+    let j;
+    try { j = await r.json(); } catch (e) { throw new Error('A IA respondeu num formato inesperado.'); }
+    const esc = (j.choices && j.choices[0]) || {};
+    let txt = (esc.message && esc.message.content) || '';
     if (Array.isArray(txt)) txt = txt.map((x) => x.text || '').join('');
     txt = String(txt).replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-    if (!txt) throw new Error('A IA não devolveu texto. Tente de novo.');
-    return txt;
+    return {txt, fim: esc.finish_reason || null};
+  }
+  // Chama a IA, separa as partes e confere a minuta; se ela vier vazia, genérica ou só com referências,
+  // pede uma nova versão uma única vez.
+  async function gerar(msg, refs) {
+    const msgs = [{role: 'user', content: msg}];
+    for (const tentativa of [1, 2]) {
+      const {txt, fim} = await post(msgs);
+      const partes = separar(txt);
+      const probs = problemas(partes, refs, fim);
+      if (!probs.length || tentativa === 2) {
+        if (!txt) throw new Error('A IA não devolveu texto. Tente de novo.');
+        return {texto: txt, ...partes, problemas: probs, tentativas: tentativa};
+      }
+      st('A primeira versão não serviu como minuta; pedindo uma nova versão à IA…');
+      msgs.push({role: 'assistant', content: txt || '(vazio)'}, {role: 'user', content: pedidoCorrecao(probs)});
+    }
   }
 
   // ---------- exibição ----------
@@ -147,17 +313,64 @@
   const URL_BUSCA = (id) => 'https://buscalai.cgu.gov.br/busca/' + encodeURIComponent(id);
   const resumoUtil = (p) => ((p.resumo || '').replace(/[^\p{L}\p{N}]/gu, '').length >= 4 ? p.resumo : p.pedido) || '';
   const rotuloRef = (r) => (r.tipo === 'H'
-    ? `Resposta anterior — protocolo ${r.p.prot}, ${dbr(r.p.data)}, ${r.p.assunto}, ${r.p.decisao}: ${corta(resumoUtil(r.p), 120)}`
+    ? `Resposta anterior — protocolo ${r.p.prot}, ${dbr(r.p.data)}, ${r.p.assunto}, ${r.p.decisao}: ${corta(resumoUtil(r.p), 120)}` +
+      ((r.rec || []).length ? ` · teve recurso (${recursosCurto(r.rec)})` : '')
     : `${r.l.norma}${r.l.artigo ? ' — ' + r.l.artigo : ''}`);
-  // A IA devolve: resposta ao cidadão, "NOTAS PARA O RESPONDENTE:" e "Referências usadas:". Separa as partes;
-  // a lista de referências mostrada continua vindo só dos trechos enviados.
+  // A IA devolve três partes: resposta ao cidadão, fundamentação (uso interno) e notas para o respondente.
+  // A lista de referências mostrada continua vindo só dos trechos enviados.
+  const TITULOS = [
+    ['resposta', 'RESPOSTA AO CIDAD[ÃA]O|MINUTA(?: DE RESPOSTA)?|SUGEST[ÃA]O DE RESPOSTA'],
+    ['fundamentacao', 'FUNDAMENTA[ÇC][ÃA]O(?: E FONTES)?(?: \\(?USO INTERNO\\)?)?|FONTES (?:UTILIZADAS|CONSULTADAS|USADAS)'],
+    ['notas', 'NOTAS PARA O RESPONDENTE|OBSERVA[ÇC][ÕO]ES INTERNAS'],
+    ['refs', 'REFER[ÊE]NCIAS(?: USADAS| UTILIZADAS)?'],
+  ];
+  const RE_TIT = new RegExp('^[ \\t>#*_-]*(' + TITULOS.map(([k, v]) => `(?<${k}>${v})`).join('|') + ')[ \\t*_]*(?::[ \\t*_]*|$)', 'gim');
+  const RE_TAG = /\[((?:H|L)\d+(?:\s*[,;]\s*(?:H|L)?\d+)*)\]/g;
+  // '[H1, L2]' e '[H1; H2]' viram '[H1][L2]', para destacar e contar cada etiqueta.
+  const etiquetas = (texto) => (texto || '').replace(RE_TAG, (_, g) => {
+    let letra = 'H';
+    return g.split(/\s*[,;]\s*/).map((t) => { if ('HL'.includes(t[0])) letra = t[0]; return `[${letra}${t.replace(/^[HL]/, '')}]`; }).join('');
+  });
+  const semMarkdown = (s) => (s || '').replace(/\*\*|__/g, '').replace(/^[ \t]*#{1,6}[ \t]+/gm, '').trim();
+  const semEtiquetas = (s) => s.replace(/[ \t]*\[(?:H|L)\d+\]/g, '').replace(/[ \t]+([.,;:])/g, '$1').trim();
+  const semRefsUsadas = (s) => s.replace(/\n*\s*Refer[êe]ncias usadas:[^\n]*\s*$/i, '');
   function separar(texto) {
-    let resto = texto.replace(/\n*\s*Refer[êe]ncias usadas:[^\n]*\s*$/i, '').trim();
-    let notas = '';
-    const m = resto.match(/\n\s*NOTAS PARA O RESPONDENTE:?\s*\n?/i);
-    if (m) { notas = resto.slice(m.index + m[0].length).trim(); resto = resto.slice(0, m.index).trim(); }
-    return {resposta: resto, notas};
+    const t = etiquetas(texto).replace(/\r\n/g, '\n');
+    const marcas = [...t.matchAll(RE_TIT)].map((m) => [m.index, m.index + m[0].length, TITULOS.find(([k]) => m.groups[k] !== undefined)[0]]);
+    const sec = {resposta: '', fundamentacao: '', notas: '', refs: ''};
+    if (!marcas.length) sec.resposta = t;
+    else {
+      if (marcas[0][0] > 0 && t.slice(0, marcas[0][0]).trim() && marcas[0][2] !== 'resposta') sec.resposta = t.slice(0, marcas[0][0]);
+      marcas.forEach(([, fim, k], i) => {
+        const corpo = t.slice(fim, i + 1 < marcas.length ? marcas[i + 1][0] : t.length);
+        sec[k] = sec[k] ? sec[k] + '\n' + corpo : corpo;
+      });
+    }
+    const bruta = semMarkdown(semRefsUsadas(sec.resposta));
+    return {resposta: semEtiquetas(bruta), fundamentacao: semMarkdown(sec.fundamentacao), notas: semMarkdown(semRefsUsadas(sec.notas)), bruta};
   }
+  const letras = (s) => (s || '').replace(/[^A-Za-zÀ-ÿ]/g, '').length;
+  const RE_COMPLETAR = /\[COMPLETAR[^\]]*\]/gi;
+  const RE_MODELO = /\[(?:sauda[cç][aã]o|corpo|texto da resposta|inserir|nome do|assinatura\]|resposta\])|^\s*(?:sauda[cç][aã]o|corpo da resposta|encerramento|assinatura)\s*:/im;
+  const RE_REMETE = /(?:conforme|vide|ver|consulte|mesma) (?:a )?(?:resposta|respondido|informado) (?:ao|no|do|dada ao) (?:pedido|protocolo|nup)/i;
+  // Motivos para não aceitar a minuta (lista vazia = ok).
+  function problemas(partes, refs, fim) {
+    const r = partes.resposta, bruta = partes.bruta !== undefined ? partes.bruta : r, out = [];
+    if (fim === 'length' && !partes.notas) out.push('a saída foi interrompida por limite de tamanho; seja mais conciso');
+    const insuf = /base\s*:\s*insuficiente/i.test(partes.notas || '');
+    const corpo = r.replace(RE_COMPLETAR, '');
+    if (letras(r) < 80 || letras(corpo) < 40) out.push('a resposta ao cidadão veio vazia ou curta demais');
+    else if (!insuf && letras(corpo) < 0.4 * letras(r)) out.push('a resposta ao cidadão é quase só marcadores [COMPLETAR], sem o conteúdo que as fontes permitem dar');
+    if (RE_MODELO.test(r)) out.push('veio um modelo ou roteiro genérico em vez de uma minuta redigida');
+    const dig = r.replace(/\D/g, '');
+    if (refs.some((x) => x.tipo === 'H' && x.p.prot && dig.includes(x.p.prot)) || RE_REMETE.test(r)) out.push('a resposta ao cidadão remete a protocolos ou respostas de outros pedidos em vez de dar a informação');
+    if ((bruta.match(/^\s*(?:[-•*]\s*)?(?:\[(?:H|L)\d+\]|Resposta anterior|Protocolo\s+\d)/gm) || []).length >= 2) out.push('a resposta ao cidadão lista referências em vez de responder');
+    return out;
+  }
+  const pedidoCorrecao = (probs) => 'A saída anterior não pode ser usada como minuta porque ' + probs.join('; ') + '. Reescreva a saída completa no formato pedido ' +
+    '(RESPOSTA AO CIDADÃO: / FUNDAMENTAÇÃO (uso interno): / NOTAS PARA O RESPONDENTE:), com uma minuta que responda ao pedido usando ' +
+    'o conteúdo das fontes. Continue sem inventar: onde faltar dado, use [COMPLETAR: …]; se as fontes forem insuficientes, diga ' +
+    '"Base: insuficiente" nas notas.';
   function comCitacoes(box, texto, refs) {
     box.replaceChildren();
     for (const parte of texto.split(/(\[(?:H|L)\d+\])/)) {
@@ -169,11 +382,15 @@
       } else box.append(parte);
     }
   }
-  function mostrar(pedido, texto, refs) {
+  function mostrar(pedido, texto, refs, g) {
+    texto = etiquetas(texto);
     const citadas = new Set((texto.match(/\[(?:H|L)\d+\]/g) || []).map((x) => x.slice(1, -1)).filter((t) => refs.some((r) => r.tag === t)));
-    const {resposta, notas} = separar(texto);
-    ULT = {pedido, texto: resposta, notas, refs, citadas};
+    const {resposta, fundamentacao, notas} = g || separar(texto);
+    const probs = g ? g.problemas : problemas(separar(texto), refs);
+    ULT = {pedido, texto: resposta, fundamentacao, notas, refs, citadas};
     comCitacoes($('ia-texto'), resposta, refs);
+    $('ia-fund-box').hidden = !fundamentacao;
+    comCitacoes($('ia-fund'), fundamentacao, refs);
     $('ia-notas-box').hidden = !notas;
     comCitacoes($('ia-notas'), notas, refs);
     const ol = $('ia-refs'); ol.replaceChildren();
@@ -182,14 +399,18 @@
     for (const r of ordem) {
       const li = el('li', {id: 'ref-' + r.tag, className: citadas.has(r.tag) ? 'citada' : ''}, el('span', {className: 'tag', textContent: `[${r.tag}]`}), rotuloRef(r));
       if (r.tipo === 'H') li.append(' · ', el('a', {href: URL_BUSCA(r.p.id), target: '_blank', rel: 'noopener', textContent: 'abrir na Busca LAI'}));
+      if (r.tipo === 'L' && r.motivos) li.append(el('span', {className: 'muted', textContent: ' · ' + r.motivos.join('; ')}));
       li.append(el('span', {className: 'muted', textContent: citadas.has(r.tag) ? ' · citada na sugestão' : ' · consultada, não citada'}));
       ol.append(li);
     }
     const av = $('ia-aviso-ref');
     const inventadas = [...new Set((texto.match(/\[(?:H|L)\d+\]/g) || []).filter((x) => !refs.some((r) => `[${r.tag}]` === x)))];
     const msgs = [];
-    if (!citadas.size) msgs.push('A IA não indicou nenhuma referência válida no texto. Revise com atenção redobrada.');
+    if (probs.length) msgs.push('Atenção: ' + probs.join('; ') + '. Revise ou gere de novo.');
+    if (!citadas.size) msgs.push('A IA não indicou nenhuma referência válida. Revise com atenção redobrada.');
     if (inventadas.length) msgs.push(`A IA citou ${inventadas.join(', ')}, que não estão entre as fontes enviadas: confira e remova essas marcações.`);
+    const leg = conferir(resposta + '\n' + fundamentacao, refs);
+    if (leg.length) msgs.push('Confira a fundamentação legal: ' + leg.join(' '));
     av.hidden = !msgs.length;
     av.textContent = msgs.join(' ');
     $('ia-saida').hidden = false;
@@ -199,7 +420,9 @@
     return lista.map((r) => `[${r.tag}] ${rotuloRef(r)}${r.tipo === 'H' ? ' — ' + URL_BUSCA(r.p.id) : ''}`);
   }
   function textoCompleto() {
-    return `SUGESTÃO DE RESPOSTA (rascunho gerado com IA)\n\n${ULT.texto}\n\n` + (ULT.notas ? `NOTAS PARA O RESPONDENTE (não enviar ao cidadão):\n${ULT.notas}\n\n` : '') + `Referências:\n${refsParaTexto().join('\n')}\n\nAviso: ${AVISO}`;
+    return `SUGESTÃO DE RESPOSTA AO CIDADÃO (rascunho gerado com IA)\n\n${ULT.texto}\n\n` +
+      (ULT.fundamentacao ? `FUNDAMENTAÇÃO E FONTES USADAS (uso interno, não enviar ao cidadão):\n${ULT.fundamentacao}\n\n` : '') +
+      (ULT.notas ? `NOTAS PARA O RESPONDENTE (não enviar ao cidadão):\n${ULT.notas}\n\n` : '') + `Referências:\n${refsParaTexto().join('\n')}\n\nAviso: ${AVISO}`;
   }
 
   // ---------- Word (.docx) gerado no navegador: OOXML mínimo + ZIP sem compressão ----------
@@ -240,8 +463,9 @@
       par('Aviso: ' + AVISO, {b: true, sz: 20, cor: 'B5650A', depois: 240}),
       par('Pedido recebido', {b: true, sz: 24, depois: 80}), pars(ULT.pedido, {sz: 20, cor: '444444'}),
       par('', {}),
-      par('Sugestão de resposta', {b: true, sz: 24, depois: 80}), pars(ULT.texto, {}),
+      par('Sugestão de resposta ao cidadão', {b: true, sz: 24, depois: 80}), pars(ULT.texto, {}),
       par('', {}),
+      ...(ULT.fundamentacao ? [par('Fundamentação e fontes usadas (uso interno, não enviar ao cidadão)', {b: true, sz: 24, depois: 80}), pars(ULT.fundamentacao, {sz: 20, cor: '444444'}), par('', {})] : []),
       ...(ULT.notas ? [par('Notas para o respondente (não enviar ao cidadão)', {b: true, sz: 24, depois: 80}), pars(ULT.notas, {sz: 20, cor: '444444'}), par('', {})] : []),
       par('Referências', {b: true, sz: 24, depois: 80}), ...refsParaTexto().map((t) => par(t, {sz: 20})),
     ].join('');
@@ -294,8 +518,8 @@
       st('Buscando referências no histórico e na legislação…');
       const {refs, msg} = montar(pedido);
       st(`Gerando sugestão com ${refs.filter((r) => r.tipo === 'H').length} respostas anteriores e ${refs.filter((r) => r.tipo === 'L').length} trechos de legislação… (pode levar até 1 minuto)`);
-      const texto = await chamar(msg);
-      mostrar(pedido, texto, refs);
+      const g = await gerar(msg, refs);
+      mostrar(pedido, g.texto, refs, g);
       st('Sugestão pronta. Revise antes de usar.');
       $('ia-saida').scrollIntoView({behavior: 'smooth', block: 'start'});
     } catch (e) { st(e.message || String(e), true); }
@@ -313,5 +537,6 @@
   $('ia-word').addEventListener('click', () => { if (ULT) baixar(docx(), `sugestao_resposta_LAI_${new Date().toISOString().slice(0, 10)}.docx`); });
   // window.Painel só existe depois do script principal, que vem depois deste.
   if (window.Painel) descreverBase(); else document.addEventListener('DOMContentLoaded', descreverBase);
-  window.PainelIA = {montar, buscar: (q, k = 8) => { base(); return buscar(IX_H, q, k); }, termos, docx: () => docx(), mostrar, textoCompleto, base: () => ({n: BASE_N, excluidos: EXCL_REC, leg: LEG.length})};
+  window.PainelIA = {montar, buscar: (q, k = 8) => { base(); return buscar(IX_H, q, k); }, termos, docx: () => docx(), mostrar, textoCompleto,
+    separar, problemas, conferir, citacoes, gerar, ultimo: () => ULT, base: () => ({n: BASE_N, comRecurso: COM_REC, leg: LEG.length})};
 })();

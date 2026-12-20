@@ -1,6 +1,6 @@
 # Painel LAI · Dataprev — Arquitetura
 
-> Gerado em 2026-12-14, atualizado em 2026-12-14 | Momento: **validate**: ferramenta interna em uso por uma equipe pequena de respondentes, com evolução incremental
+> Gerado em 2026-12-14, atualizado em 2026-12-20 | Momento: **validate**: ferramenta interna em uso por uma equipe pequena de respondentes, com evolução incremental
 
 ## Resumo
 
@@ -8,7 +8,7 @@ O painel continua sendo **um único arquivo HTML estático**, agora hospedado pr
 
 1. **Cabeçalho global**: "Atualizar dados" e "Salvar painel atualizado" passam para o cabeçalho e valem para todas as abas.
 2. **Abas novas**: na ordem **Pedidos e respostas (IA)**, **FalaBR** e **A Dataprev na LAI**, sem ano fixo no nome.
-3. **Assistente de IA**: sugere respostas a novos pedidos LAI, com base na legislação e só nas respostas antigas que **nunca geraram recurso**, citando as fontes.
+3. **Assistente de IA**: redige minutas de resposta a novos pedidos LAI, com base na legislação pertinente e nas respostas antigas (com ou sem recurso; ver ADR-015 a ADR-017), citando as fontes.
 4. **Saída da sugestão**: botões "Copiar texto" e "Exportar para Word", e um aviso obrigatório de revisão humana antes de gerar.
 
 **A IA roda direto do navegador.** Testei em 2026-12-14: o endpoint do Bedrock (`bedrock-mantle.sa-east-1.api.aws/v1`) aceita chamadas do navegador. Por isso não é preciso servidor nem Lambda. A chave **não fica no HTML nem no GitHub**. Cada respondente cola a sua na primeira vez que usa, e ela fica só no navegador dessa pessoa. Nada é armazenado em servidor.
@@ -47,7 +47,7 @@ O painel continua sendo **um único arquivo HTML estático**, agora hospedado pr
  │ │  modo "respostas" (aba 1)           │   │  ano = o dos dados       │  │
  │ │   ☐ "A IA pode cometer erros…"      │   └──────────────────────────┘  │
  │ │   RAG local (BM25):                 │                                 │
- │ │    • histórico SEM nenhum recurso   │   localStorage: chave da IA     │
+ │ │    • histórico (+ info de recurso)  │   localStorage: chave da IA     │
  │ │    • legislação (TXT/MD em artigos) │   (só neste navegador; nunca    │
  │ │   [Copiar] [Word .docx]             │    entra no HTML salvo)         │
  │ │  modo "painel" (aba 3)              │                                 │
@@ -67,7 +67,7 @@ flowchart TB
     Casca["Casca: cabeçalho + abas<br/>Atualizar dados / Salvar"]
     V2["iframe V2 Dataprev<br/>modo respostas (aba 1) + modo painel (aba 3)"]
     V1["iframe V1 FalaBR (ano dos dados)"]
-    RAG["RAG local (BM25)<br/>histórico sem recurso + legislação"]
+    RAG["RAG local (BM25)<br/>histórico + legislação por tema"]
     Key[("localStorage<br/>chave da IA")]
     Out["Copiar texto / Word .docx"]
     Casca -- postMessage --> V2
@@ -136,7 +136,7 @@ flowchart TB
 - **Quando trocar:** passar para um proxy (Lambda, ver "Adicionar Depois") quando a chave precisar ser usada por quem não pode recebê-la, ou quando houver mais de 30 usuários.
 
 ### RAG local com BM25, no navegador
-- **Papel:** gera até 8 candidatos do histórico, só pedidos com decisão, com resposta publicada e **sem nenhum recurso**, e até 6 artigos de legislação.
+- **Papel:** gera até 8 candidatos do histórico (pedidos com decisão e com resposta publicada, com ou sem recurso) e até 8 trechos de legislação escolhidos pelo mapa temático e pelos precedentes (ADR-016).
 - **Por que agora:** são cerca de 2.700 pedidos mais algumas normas, então a busca roda em milissegundos sem banco vetorial. Texto jurídico favorece a busca por palavras.
 - **Quando trocar:** adicionar embeddings quando, num conjunto de 30 pedidos de teste, menos de 60% das referências forem marcadas como pertinentes.
 
@@ -183,7 +183,7 @@ flowchart TB
 - **Custo da escolha:** mudar o prompt exige publicar o Lambda de novo.
 - **Revisar quando:** for preciso testar variações de prompt com frequência (versionar o prompt num arquivo do Lambda).
 
-### ADR-003: O histórico usado pela IA exclui todo pedido que gerou recurso
+### ADR-003: O histórico usado pela IA exclui todo pedido que gerou recurso (substituída pela ADR-015)
 - **Escolha:** um pedido entra na base só se não tiver nenhum recurso no FalaBR (contagem de recursos igual a zero, de qualquer ano e instância), se tiver decisão, e se tiver o texto da resposta publicado.
 - **Por quê:** é a regra pedida. Uma resposta que gerou recurso é um sinal de resposta insatisfatória.
 - **Custo da escolha:** perde respostas boas que geraram recurso indeferido por falta de mérito. Pedidos muito recentes podem ainda vir a ter recurso.
@@ -219,7 +219,7 @@ flowchart TB
 - **Custo da escolha:** quem tem a chave pode usá-la fora do painel. Isso é aceitável, porque a chave é pessoal.
 - **Revisar quando:** for adotado o proxy.
 
-### ADR-009: O histórico exclui qualquer pedido que gerou recurso, sem exceção (confirma a ADR-003)
+### ADR-009: O histórico exclui qualquer pedido que gerou recurso, sem exceção (confirma a ADR-003; substituída pela ADR-015)
 - **Escolha:** um pedido com um ou mais recursos no FalaBR (de qualquer ano, instância ou resultado, inclusive indeferido) nunca entra na base da IA.
 - **Por quê:** decisão do usuário em 2026-12-14.
 - **Custo da escolha:** perde algumas respostas boas. A base cai de cerca de 2.685 para cerca de 2.400 pedidos com texto (estimativa).
@@ -246,7 +246,7 @@ flowchart TB
 
 ### Armadilhas de custo
 - **Chave de longa duração esquecida em computador compartilhado.** Ofereça "Esquecer chave" e deixe o "Lembrar" desmarcado por padrão.
-- **Mandar o histórico inteiro para a IA.** Mande sempre só os top-k (no máximo 8 + 6 trechos).
+- **Mandar o histórico inteiro para a IA.** Mande sempre só os top-k (no máximo 8 + 8 trechos).
 - **Chamar a IA a cada tecla digitada.** A IA só é chamada pelo botão "Gerar sugestão".
 - **Commit acidental de chave no repositório público.** Inclua um `.gitignore` e uma verificação no `gerar_unificado.py` que falha se aparecer um padrão de chave no HTML.
 
@@ -255,7 +255,7 @@ flowchart TB
 - NEVER put an AI key, token or secret in the HTML, in any JS/MD file under `codigo/`, or in the git repository; the key is typed by the user at runtime and stored only in sessionStorage (default) or localStorage (if "Lembrar neste computador" is checked).
 - The key MUST NEVER appear in the saved/exported HTML; build the export from the pristine source captured at load and never write the key into the DOM as an attribute.
 - AI calls go directly from the browser to `https://bedrock-mantle.sa-east-1.api.aws/v1/chat/completions` with model `zai.glm-5`; DO NOT add a proxy, Streamlit or a server unless docs/architecture.md is updated first.
-- The AI history corpus MUST exclude every pedido with ≥ 1 recurso in the FalaBR recursos data (any year, any instance, any outcome, including indeferido), every pedido without a decision, and every pedido without published response text.
+- The AI history corpus MUST exclude every pedido without a decision and every pedido without published response text; pedidos with recursos stay in the corpus with their recurso info (ADR-015).
 - Retrieval MUST run in the browser with BM25; DO NOT add a vector database, LangChain, LlamaIndex or an embeddings service.
 - References shown to the user MUST be built from the excerpts actually sent ([H#]/[L#] labels), never parsed free-form from the model output.
 - The "Gerar sugestão" button MUST stay disabled until the mandatory disclaimer checkbox is checked; the disclaimer text MUST also appear in the copied text and in the Word export.
@@ -285,6 +285,24 @@ flowchart TB
 - **Tradeoff:** o token vence e precisa ser trocado; leva uns 5 minutos até os dados novos aparecerem.
 - **Revisar quando:** no ambiente corporativo com disco permanente, onde processar no próprio servidor fica mais simples.
 
+### ADR-015: Respostas que tiveram recurso voltam para a base da IA (substitui as ADR-003 e ADR-009)
+- **Escolha:** a base da IA inclui todo pedido com decisão e resposta publicada, tenha ou não recurso. O recurso não exclui nem rebaixa a resposta. Cada trecho [H#] leva a linha "Recursos:" (instância, tipo, resultado e data, do FalaBR ou, na falta, da Busca LAI), e a referência mostrada ao usuário indica "teve recurso (…)", com o link da Busca LAI.
+- **Por quê:** pedido da Ouvidoria após os testes. Um recurso não significa que a resposta estava errada (muitos são indeferidos), e excluir essas respostas tirava da base justamente os temas mais disputados (cerca de 220 respostas).
+- **Custo da escolha:** a IA pode reaproveitar uma resposta que foi reformada em recurso. O prompt e as notas deixam o respondente avisado; a análise dos fundamentos do recurso fica para depois.
+- **Revisar quando:** for pedida a análise automática dos recursos (por exemplo, usar a resposta ao recurso deferido no lugar da resposta original).
+
+### ADR-016: Legislação escolhida por tema e por precedente, com conferência das citações
+- **Escolha:** os trechos [L#] vêm, nesta ordem, do mapa temático `codigo/temas_legislacao.json` (gatilhos no pedido → dispositivos da LAI, Decreto 7.724, Enunciados da CGU e normas correlatas, baseado no "Mapa temático" de `legislacao/README.md`), dos dispositivos citados nas 3 respostas anteriores mais parecidas e, só se nada disso existir, da busca BM25 restrita a LAI + Decreto + Enunciados. Cada trecho leva o motivo da seleção. Depois da resposta, as citações legais da minuta e da fundamentação são comparadas com as fontes enviadas e com o texto das normas; divergências e fórmulas genéricas ("legislação vigente") viram aviso.
+- **Por quê:** a busca BM25 em todas as normas trazia artigos sem relação com o pedido (por exemplo, CF arts. 239/240 para um pedido de salários), e a IA tendia a citá-los.
+- **Custo da escolha:** o mapa temático precisa de manutenção; um tema que não está no mapa fica só com os precedentes.
+- **Revisar quando:** os respondentes apontarem temas recorrentes sem fundamentação pertinente.
+
+### ADR-017: Saída em três partes e conferência da minuta
+- **Escolha:** a IA devolve "RESPOSTA AO CIDADÃO:" (sem etiquetas), "FUNDAMENTAÇÃO (uso interno):" e "NOTAS PARA O RESPONDENTE:" (com "Base: suficiente/parcial/insuficiente"). O app confere a minuta: vazia ou curta demais, só marcadores [COMPLETAR], modelo/roteiro, lista de referências ou remissão a protocolos de outros pedidos geram **uma** nova chamada com o motivo; se continuar ruim, a minuta aparece com aviso. `max_tokens` passou de 2.000 para 4.000 para não cortar a saída. O prompt deixou de mandar "não escrever mais do que a resposta imitada", que levava a minutas vazias quando a resposta parecida só remetia a um anexo ou a outro pedido.
+- **Por quê:** nos testes da Ouvidoria a IA às vezes devolvia só a estrutura ou referências a pedidos anteriores.
+- **Custo da escolha:** quando há nova tentativa, a sugestão demora o dobro e custa o dobro (conta como um uso no limite por hora).
+- **Revisar quando:** o modelo tiver saída estruturada (JSON) confiável.
+
 ## Changelog
 
 | Data | Motivo | Mudanças |
@@ -295,6 +313,7 @@ flowchart TB
 | 2026-12-14 | Pedido do usuário | "Atualizar dados" virou a 4ª aba (seção da casca); rodapé "Elaborado por: pedro.tamer@dataprev.gov.br" |
 | 2026-12-14 | Migração para Streamlit + GitHub | ADR-012 e ADR-013; Streamlit e Actions saíram de "Não Usar"/"Adicionar Depois"; legislação em `legislacao/` na raiz |
 | 2026-12-14 | Visual do painel HTML no Streamlit e botão "Atualizar agora" | Tema claro/escuro no app; ADR-014 (dispara a rotina pelo app com GITHUB_TOKEN); painéis refeitos quando os dados mudam |
+| 2026-12-20 | Melhorias pedidas pela Ouvidoria após testes | ADR-015 (respostas com recurso na base), ADR-016 (legislação por tema/precedente + conferência), ADR-017 (minuta em três partes + nova tentativa); `tests/test_ia.py` |
 
 ---
 Para atualizar, rode `/planfirst` de novo.
