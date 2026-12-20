@@ -7,10 +7,11 @@
 // - Chama a IA direto do navegador (AWS Bedrock, API compatível com OpenAI) com a chave do próprio usuário.
 // - A chave fica só em sessionStorage/localStorage deste navegador: nunca no HTML nem no arquivo salvo.
 (() => {
-  const IA = {url: 'https://bedrock-mantle.sa-east-1.api.aws/v1/chat/completions', modelo: 'zai.glm-5', maxTokens: 4000, timeoutMs: 150000};
+  const IA = {url: 'https://bedrock-mantle.sa-east-1.api.aws/v1/chat/completions', modelo: 'zai.glm-5', maxTokens: 8000, timeoutMs: 240000};
   const PROMPT = /*__PROMPT__*/'';
   const TEMAS = /*__TEMAS__*/{normas: {}, temas: [], nucleo: [], outraNorma: '$^'};
-  const LIM = {pedido: 4000, hist: 8, histTop: 3, leg: 8, legTema: 5, legPrec: 3, legBusca: 3,
+  const MIN_PERGUNTAS = 3;
+  const LIM = {pedido: 8000, hist: 8, histTop: 3, leg: 8, legTema: 5, legPrec: 3, legBusca: 3,
     histPedido: 900, histResp: 1800, histRespTop: 3500, legTexto: 2000, total: 60000};
   const AVISO = 'A IA pode cometer erros. O respondente é responsável pela revisão e pela versão final da resposta.';
   const CH = 'painel-lai-ia-chave';
@@ -148,6 +149,29 @@
     return c.artigo.replace('Art.', 'art.') + (r ? (/^(Decreto|ADCT)/.test(r) ? ' do ' : ' da ') + r : '');
   };
 
+  // ---------- perguntas numeradas ----------
+  const RE_PERG = /(?:^|[\s:;?!.])\(?(\d{1,3})\s*[).\-–]\s+(?=\S)/g;
+  const RE_RESP_NUM = /^[ \t]*(?:[-•*][ \t]*)?(?:(?:pergunta|item|quest[aã]o)[ \t]*(?:n[º°o.]*[ \t]*)?)?(\d{1,3})[ \t]*[).\-–:º°]/gim;
+  // Quantas perguntas numeradas em sequência (1, 2, 3…) o pedido tem; 0 se forem menos de MIN_PERGUNTAS.
+  function perguntas(pedido) {
+    let esperado = 1;
+    for (const m of (pedido || '').matchAll(RE_PERG)) if (+m[1] === esperado) esperado++;
+    return esperado - 1 >= MIN_PERGUNTAS ? esperado - 1 : 0;
+  }
+  function faixas(nums) {
+    nums = [...nums].sort((a, b) => a - b); const out = [];
+    for (let i = 0; i < nums.length;) {
+      let j = i; while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
+      out.push(i === j ? String(nums[i]) : `${nums[i]}–${nums[j]}`); i = j + 1;
+    }
+    return out.join(', ');
+  }
+  function semResposta(resposta, n) {
+    const vistos = new Set([...(resposta || '').matchAll(RE_RESP_NUM)].map((m) => +m[1]));
+    const out = []; for (let k = 1; k <= n; k++) if (!vistos.has(k)) out.push(k);
+    return out;
+  }
+
   // ---------- recursos ----------
   function recursosDe(p) {
     const rows = (RP.get(p.id) || []).slice().sort((a, b) => ((a[4] || '') < (b[4] || '') ? -1 : (a[4] || '') > (b[4] || '') ? 1 : 0));
@@ -179,11 +203,7 @@
     IX_L = indice(nucleo, (l) => `${l.norma} ${l.artigo} ${l.texto}`);
   }
   window.addEventListener('painel-dados-atualizados', () => { IX_H = null; COM_REC = 0; descreverBase(); });
-  function descreverBase() {
-    base();
-    $('ia-base').textContent = `Base: ${nf.format(BASE_N)} respostas anteriores (${nf.format(COM_REC)} delas tiveram recurso, o que é indicado em cada referência) e ` +
-      (LEG.length ? `${nf.format(LEG.length)} trechos de legislação.` : 'nenhuma legislação carregada ainda (a IA usará só o histórico).');
-  }
+  function descreverBase() { base(); }
   function trechos(normaK, artigo, contem, par) {
     let partes = POR_ART.get(normaK + '|' + artigo) || [];
     if (contem) { const c = partes.filter((l) => l.texto.includes(contem)); partes = c.length ? c : partes.slice(0, 1); }
@@ -218,7 +238,10 @@
   }
 
   // ---------- montagem da consulta ----------
+  // Nada é cortado em silêncio: pedido acima do limite é recusado e, se a mensagem passar do total,
+  // saem respostas anteriores inteiras (das menos parecidas), que então também saem das referências.
   function montar(pedido) {
+    if (pedido.length > LIM.pedido) throw new Error(`O pedido tem ${nf.format(pedido.length)} caracteres; o limite é ${nf.format(LIM.pedido)}.`);
     base();
     const anoAtual = new Date().getFullYear();
     const recencia = (p) => Math.max(0, 1 - (anoAtual - (+String(p.data).slice(0, 4) || 2012)) / 12);
@@ -227,21 +250,25 @@
     const hist = buscar(IX_H, pedido, LIM.hist * 2).map((r) => ({...r, s: r.score * (1 + 0.2 * recencia(r.doc))}))
       .sort((x, y) => y.s - x.s).slice(0, LIM.hist).map((r, i) => ({tag: 'H' + (i + 1), tipo: 'H', p: r.doc, rec: recursosDe(r.doc)}));
     const leg = escolherLeg(pedido, hist).map(([l, m], i) => ({tag: 'L' + (i + 1), tipo: 'L', l, motivos: m}));
+    const n = perguntas(pedido);
     const partes = [`NOVO PEDIDO RECEBIDO:\n${pedido}\n`];
+    if (n) partes.push(`ATENÇÃO: o pedido tem ${n} perguntas numeradas (1 a ${n}). Responda a todas, na mesma ordem e com a mesma numeração.`);
+    else if ((pedido.match(/\?/g) || []).length >= MIN_PERGUNTAS) partes.push('ATENÇÃO: o pedido tem várias perguntas. Responda a cada uma, em itens numerados na ordem em que aparecem.');
     partes.push('TRECHOS DE LEGISLAÇÃO (use só os que se aplicam ao pedido):' + (leg.length ? '' : '\n(nenhum trecho de legislação pertinente encontrado)'));
     for (const r of leg) partes.push(`[${r.tag}] ${r.l.norma}${r.l.artigo ? ' — ' + r.l.artigo : ''}\nMotivo da seleção: ${r.motivos.join('; ')}\n${corta(r.l.texto, LIM.legTexto)}`);
     partes.push('\nRESPOSTAS ANTERIORES DA DATAPREV A PEDIDOS PARECIDOS (em ordem de semelhança; ter havido recurso não indica, por si só, ' +
       'que a resposta estava errada):' + (hist.length ? '' : '\n(nenhuma resposta anterior parecida)'));
+    const blocos = [];
     hist.forEach((r, i) => {
       const anx = (r.p.anexos || []).filter((x) => /resposta/i.test(x[2] || '')).map((x) => x[0]);
-      partes.push(`[${r.tag}] Protocolo ${r.p.prot}, pedido em ${dbr(r.p.data)}, respondido em ${dbr(r.p.dataResp)}, assunto: ${r.p.assunto}, decisão: ${r.p.decisao}\n` +
+      blocos.push(`[${r.tag}] Protocolo ${r.p.prot}, pedido em ${dbr(r.p.data)}, respondido em ${dbr(r.p.dataResp)}, assunto: ${r.p.assunto}, decisão: ${r.p.decisao}\n` +
         `Pedido: ${corta((r.p.resumo && r.p.resumo !== '-' ? r.p.resumo + ' — ' : '') + (r.p.pedido || ''), LIM.histPedido)}\n` +
         `Resposta (${(r.p.resposta || '').length} caracteres): ${corta(r.p.resposta, i < LIM.histTop ? LIM.histRespTop : LIM.histResp)}\n` +
         `Arquivos anexados à resposta: ${anx.length ? anx.join(', ') : 'nenhum'}\n` +
         `Recursos: ${recursosTxt(r.rec)}`);
     });
-    let msg = partes.join('\n\n');
-    if (msg.length > LIM.total) msg = msg.slice(0, LIM.total);
+    while (blocos.length && [...partes, ...blocos].join('\n\n').length > LIM.total) { blocos.pop(); hist.pop(); }
+    const msg = [...partes, ...blocos].join('\n\n');
     return {refs: [...hist, ...leg], msg};
   }
 
@@ -293,15 +320,16 @@
   }
   // Chama a IA, separa as partes e confere a minuta; se ela vier vazia, genérica ou só com referências,
   // pede uma nova versão uma única vez.
-  async function gerar(msg, refs) {
-    const msgs = [{role: 'user', content: msg}];
+  async function gerar(msg, refs, pedido) {
+    const msgs = [{role: 'user', content: msg}], n = perguntas(pedido);
     for (const tentativa of [1, 2]) {
       const {txt, fim} = await post(msgs);
       const partes = separar(txt);
-      const probs = problemas(partes, refs, fim);
+      const probs = problemas(partes, refs, fim, n);
       if (!probs.length || tentativa === 2) {
         if (!txt) throw new Error('A IA não devolveu texto. Tente de novo.');
-        return {texto: txt, ...partes, problemas: probs, tentativas: tentativa};
+        delete partes.bruta;
+        return {texto: txt, ...partes, problemas: probs, tentativas: tentativa, faltando: n ? semResposta(partes.resposta, n) : []};
       }
       st('A primeira versão não serviu como minuta; pedindo uma nova versão à IA…');
       msgs.push({role: 'assistant', content: txt || '(vazio)'}, {role: 'user', content: pedidoCorrecao(probs)});
@@ -354,7 +382,7 @@
   const RE_MODELO = /\[(?:sauda[cç][aã]o|corpo|texto da resposta|inserir|nome do|assinatura\]|resposta\])|^\s*(?:sauda[cç][aã]o|corpo da resposta|encerramento|assinatura)\s*:/im;
   const RE_REMETE = /(?:conforme|vide|ver|consulte|mesma) (?:a )?(?:resposta|respondido|informado) (?:ao|no|do|dada ao) (?:pedido|protocolo|nup)/i;
   // Motivos para não aceitar a minuta (lista vazia = ok).
-  function problemas(partes, refs, fim) {
+  function problemas(partes, refs, fim, n = 0) {
     const r = partes.resposta, bruta = partes.bruta !== undefined ? partes.bruta : r, out = [];
     if (fim === 'length' && !partes.notas) out.push('a saída foi interrompida por limite de tamanho; seja mais conciso');
     const insuf = /base\s*:\s*insuficiente/i.test(partes.notas || '');
@@ -365,6 +393,8 @@
     const dig = r.replace(/\D/g, '');
     if (refs.some((x) => x.tipo === 'H' && x.p.prot && dig.includes(x.p.prot)) || RE_REMETE.test(r)) out.push('a resposta ao cidadão remete a protocolos ou respostas de outros pedidos em vez de dar a informação');
     if ((bruta.match(/^\s*(?:[-•*]\s*)?(?:\[(?:H|L)\d+\]|Resposta anterior|Protocolo\s+\d)/gm) || []).length >= 2) out.push('a resposta ao cidadão lista referências em vez de responder');
+    const falta = n && r ? semResposta(r, n) : [];
+    if (falta.length) out.push('faltou responder, com a numeração do pedido, ' + (falta.length === 1 ? `à pergunta ${falta[0]}` : `às perguntas ${faixas(falta)}`));
     return out;
   }
   const pedidoCorrecao = (probs) => 'A saída anterior não pode ser usada como minuta porque ' + probs.join('; ') + '. Reescreva a saída completa no formato pedido ' +
@@ -407,6 +437,11 @@
     const inventadas = [...new Set((texto.match(/\[(?:H|L)\d+\]/g) || []).filter((x) => !refs.some((r) => `[${r.tag}]` === x)))];
     const msgs = [];
     if (probs.length) msgs.push('Atenção: ' + probs.join('; ') + '. Revise ou gere de novo.');
+    const nPerg = perguntas(pedido);
+    if (nPerg && !probs.some((p) => p.startsWith('faltou responder'))) {
+      const falta = semResposta(resposta, nPerg);
+      if (falta.length) msgs.push(`Perguntas sem resposta numerada na minuta: ${faixas(falta)}.`);
+    }
     if (!citadas.size) msgs.push('A IA não indicou nenhuma referência válida. Revise com atenção redobrada.');
     if (inventadas.length) msgs.push(`A IA citou ${inventadas.join(', ')}, que não estão entre as fontes enviadas: confira e remova essas marcações.`);
     const leg = conferir(resposta + '\n' + fundamentacao, refs);
@@ -484,8 +519,16 @@
 
   // ---------- interface ----------
   const st = (t, erro) => { $('ia-status').textContent = t; $('ia-status').className = erro ? 'erro' : 'muted'; };
-  const podeGerar = () => { $('ia-gerar').disabled = !($('ia-ciente').checked && $('ia-pedido').value.trim().length >= 20); };
-  $('ia-pedido').addEventListener('input', () => { $('ia-cont').textContent = `${nf.format($('ia-pedido').value.length)} / 4.000`; podeGerar(); });
+  const podeGerar = () => {
+    const n = $('ia-pedido').value.trim().length;
+    $('ia-gerar').disabled = !($('ia-ciente').checked && n >= 20 && n <= LIM.pedido);
+  };
+  $('ia-pedido').addEventListener('input', () => {
+    const n = $('ia-pedido').value.trim().length, acima = n > LIM.pedido;
+    $('ia-cont').textContent = `${nf.format(n)} / ${nf.format(LIM.pedido)}` + (acima ? ` — passou ${nf.format(n - LIM.pedido)} do limite; resuma ou divida o pedido` : '');
+    $('ia-cont').classList.toggle('erro', acima);
+    podeGerar();
+  });
   $('ia-ciente').addEventListener('change', podeGerar);
   $('ia-modelo').textContent = IA.modelo;
   function abrirConfig() {
@@ -510,7 +553,8 @@
     $('ia-chave').value = '';
   });
   $('ia-gerar').addEventListener('click', async () => {
-    const pedido = $('ia-pedido').value.trim().slice(0, LIM.pedido);
+    const pedido = $('ia-pedido').value.trim();
+    if (pedido.length > LIM.pedido) { st(`O pedido tem ${nf.format(pedido.length)} caracteres; o limite é ${nf.format(LIM.pedido)}. Resuma ou divida o pedido: nada é cortado automaticamente.`, true); return; }
     if (!$('ia-ciente').checked) { st('Marque a caixa de ciência antes de gerar.', true); return; }
     if (!chave.ler()) { abrirConfig(); return; }
     $('ia-gerar').disabled = true;
@@ -518,7 +562,7 @@
       st('Buscando referências no histórico e na legislação…');
       const {refs, msg} = montar(pedido);
       st(`Gerando sugestão com ${refs.filter((r) => r.tipo === 'H').length} respostas anteriores e ${refs.filter((r) => r.tipo === 'L').length} trechos de legislação… (pode levar até 1 minuto)`);
-      const g = await gerar(msg, refs);
+      const g = await gerar(msg, refs, pedido);
       mostrar(pedido, g.texto, refs, g);
       st('Sugestão pronta. Revise antes de usar.');
       $('ia-saida').scrollIntoView({behavior: 'smooth', block: 'start'});
@@ -538,5 +582,5 @@
   // window.Painel só existe depois do script principal, que vem depois deste.
   if (window.Painel) descreverBase(); else document.addEventListener('DOMContentLoaded', descreverBase);
   window.PainelIA = {montar, buscar: (q, k = 8) => { base(); return buscar(IX_H, q, k); }, termos, docx: () => docx(), mostrar, textoCompleto,
-    separar, problemas, conferir, citacoes, gerar, ultimo: () => ULT, base: () => ({n: BASE_N, comRecurso: COM_REC, leg: LEG.length})};
+    separar, problemas, conferir, citacoes, gerar, perguntas, semResposta, ultimo: () => ULT, base: () => ({n: BASE_N, comRecurso: COM_REC, leg: LEG.length})};
 })();

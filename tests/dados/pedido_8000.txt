@@ -1,0 +1,44 @@
+Prezados, com fundamento na Lei nº 12.527/2011, solicito as informações abaixo, referentes à Dataprev. Peço que cada item seja respondido separadamente, indicando a fonte da informação e, quando houver documento, o link ou o arquivo anexo.
+
+1) Qual o número total de empregados efetivos da Dataprev em 31 de dezembro do último ano, discriminado por unidade da federação? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+2) Quantos empregados foram admitidos por concurso público nos últimos três anos e em quais cargos? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+3) Qual a previsão de convocação de aprovados no cadastro de reserva do último concurso? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+4) Quantos empregados estão cedidos a outros órgãos e quantos foram requisitados de outros órgãos? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+5) Qual o valor total gasto com horas extras no último exercício, por diretoria? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+6) Existe plano de cargos e salários vigente e onde ele está publicado? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+7) Qual a tabela salarial vigente para os cargos de Analista de Tecnologia da Informação e Assistente de Tecnologia da Informação? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+8) Quantos cargos em comissão e funções gratificadas existem atualmente e qual a remuneração de cada nível? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+9) Quais os critérios utilizados para a designação de funções gratificadas? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+10) Qual o número de empregados em teletrabalho integral, parcial e presencial? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+11) Existe norma interna que regulamenta o teletrabalho e qual o seu número e data de publicação? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+12) Qual o índice de absenteísmo registrado no último ano? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+13) Quantos empregados se desligaram no último ano, separados por pedido de demissão, aposentadoria e dispensa? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+14) Quantos empregados aderiram ao último programa de desligamento incentivado e qual o custo total do programa? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+15) Qual o valor do contrato de prestação de serviços com o INSS vigente e seu prazo de vigência? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+16) Quais os aditivos firmados ao contrato com o INSS nos últimos cinco anos e seus objetos? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+17) Qual a receita bruta da Dataprev no último exercício por cliente? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+18) Quais as empresas contratadas para fornecimento de serviços de nuvem e os valores contratados? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+19) Quantas licitações foram realizadas no último ano e quantas foram desertas ou fracassadas? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+20) Qual o valor total gasto com consultorias externas no último exercício? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+21) A Dataprev possui política de uso de inteligência artificial aprovada e onde ela está publicada? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+22) Quais sistemas da Dataprev utilizam inteligência artificial para análise de benefícios previdenciários? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+23) Quantos incidentes de segurança da informação foram registrados no último ano e quantos foram comunicados à ANPD? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+24) Qual o nome do encarregado pelo tratamento de dados pessoais da Dataprev e o canal de contato? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+25) Existe relatório de impacto à proteção de dados pessoais para o processamento da folha de benefícios? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+26) Qual o tempo médio de disponibilidade do sistema de concessão de benefícios no último ano? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+27) Quantas horas de indisponibilidade não programada ocorreram no aplicativo Meu INSS no último semestre? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+28) Qual o orçamento de investimentos aprovado para o exercício corrente e o valor executado até o momento? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+29) Quais foram os principais projetos de modernização tecnológica concluídos no último ano? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+30) Qual a remuneração mensal dos membros da Diretoria Executiva e do Conselho de Administração? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+31) Quais os currículos dos membros da Diretoria Executiva? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+32) Quantos processos administrativos disciplinares foram instaurados nos últimos dois anos e quantos resultaram em penalidade? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+33) Há sindicância em andamento sobre contratação de fornecedores de tecnologia? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+34) Quantas manifestações de ouvidoria foram recebidas no último ano, por tipo? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+35) Quantos pedidos de acesso à informação foram recebidos no último ano e qual o percentual de negativas? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+36) Qual o prazo médio de resposta aos pedidos de acesso à informação? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+37) Quais os registros de entrada de visitantes na sede em Brasília no último mês? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+38) Qual o consumo de energia elétrica dos data centers no último ano? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+39) Existe plano de continuidade de negócios aprovado e qual a data da última revisão? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+40) Qual o número de estagiários e jovens aprendizes contratados atualmente? Caso a informação não exista no formato solicitado, informar em que formato ela está disponível.
+
+Agradeço desde já a atenção e aguardo o atendimento no prazo legal.

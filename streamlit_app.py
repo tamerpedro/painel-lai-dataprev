@@ -20,7 +20,7 @@ LIMITE_HORA = 30  # gerações por sessão por hora
 MIN_PEDIDO = 20  # caracteres mínimos do pedido para gerar a sugestão
 TEMAS = {"Automático": "auto", "Claro": "claro", "Escuro": "escuro"}
 
-st.set_page_config(page_title="Painel LAI · Dataprev", page_icon="📄", layout="wide")
+st.set_page_config(page_title="Painel L(AI) · Dataprev", page_icon="📄", layout="wide")
 
 
 def segredo(nome):
@@ -232,14 +232,18 @@ def entrar(senha, rotulo):
     return False
 
 
+def milhar(n):
+    return f"{n:,}".replace(",", ".")
+
+
 def pagina_ia():
     st.html('<h2 class="secao">Sugestão de resposta com IA</h2>')
     b = base(versao())
     with st.container(key="ia_card"):
-        leg = f"{len(b.leg):,} trechos de legislação." if b.leg else "nenhuma legislação carregada ainda (a IA usará só o histórico)."
-        st.html(f'<p style="margin:0;font-size:14px">Cole um novo pedido de acesso à informação. A IA consulta a legislação pertinente e as respostas '
-                f'anteriores da Dataprev (inclusive as que tiveram recurso, com essa informação indicada) e redige uma minuta de resposta, separada da '
-                f'fundamentação e das notas internas. Base: {b.n:,} respostas anteriores ({b.com_recurso:,} delas tiveram recurso) e {leg}</p>'.replace(",", "."))
+        st.html('<p style="margin:0;font-size:14px">Cole o texto do pedido recebido (até ' + milhar(ia.LIM["pedido"]) + ' caracteres), marque a caixa de '
+                'ciência e clique em <b>Gerar sugestão</b>. Você recebe uma minuta de resposta ao cidadão, a fundamentação e as notas para a sua '
+                'revisão (essas duas não vão para o cidadão) e a lista das respostas anteriores e das normas consultadas, com links. Antes de enviar, '
+                'revise o texto e complete os pontos marcados com [COMPLETAR].</p>')
 
         chave, senha = segredo("BEDROCK_API_KEY"), segredo("APP_PASSWORD")
         if not chave or not senha:
@@ -254,15 +258,23 @@ def pagina_ia():
 
 @st.fragment
 def gerador(b, chave, ativa):
-    pedido = st.text_area("Novo pedido", height=180, max_chars=ia.LIM["pedido"], placeholder="Cole aqui o texto do pedido recebido…",
-                          label_visibility="collapsed")
+    # Sem max_chars: o campo cortaria o texto colado sem avisar. O tamanho é conferido abaixo.
+    pedido = st.text_area("Novo pedido", height=180, placeholder="Cole aqui o texto do pedido recebido…", label_visibility="collapsed")
+    tam, lim = len(pedido.strip()), ia.LIM["pedido"]
+    acima = tam > lim
+    if acima:
+        st.error(f"O pedido tem {milhar(tam)} caracteres; o limite é {milhar(lim)} (passou {milhar(tam - lim)}). "
+                 "Resuma ou divida o pedido: nada é cortado automaticamente.")
+    elif tam:
+        n = ia.perguntas(pedido)
+        st.caption(f"{milhar(tam)} / {milhar(lim)} caracteres" + (f" · {n} perguntas numeradas: a minuta deve responder a todas" if n else ""))
     with st.container(key="ciente"):
         ciente = st.checkbox("**A IA pode cometer erros.** Estou ciente de que sou responsável por revisar a sugestão e pela versão final da resposta enviada ao cidadão.")
     agora = time.time()
     usos = [t for t in st.session_state.get("usos", []) if agora - t < 3600]
     esgotado = len(usos) >= LIMITE_HORA
     with st.container(horizontal=True, vertical_alignment="center"):
-        clicou = st.button("Gerar sugestão", type="primary", disabled=not (ativa and ciente) or esgotado)
+        clicou = st.button("Gerar sugestão", type="primary", disabled=not (ativa and ciente) or esgotado or acima)
         if ativa and not ciente:
             st.caption("Marque a caixa acima para liberar o botão.")
     if ativa and esgotado:
@@ -272,16 +284,16 @@ def gerador(b, chave, ativa):
             st.warning(f"Cole o texto do pedido (pelo menos {MIN_PEDIDO} caracteres) para gerar a sugestão.")
         else:
             st.session_state.usos = usos + [agora]
-            with st.spinner("Buscando referências e gerando a sugestão… (pode levar até 1 minuto)"):
-                refs, msg = b.montar(pedido.strip())
+            with st.spinner("Buscando referências e gerando a sugestão… (pode levar até 1 minuto; pedidos longos, até 4)"):
                 try:
-                    g = ia.gerar(msg, refs, chave)
+                    refs, msg = b.montar(pedido.strip())
+                    g = ia.gerar(msg, refs, chave, pedido=pedido.strip())
                 except ia.ErroIA as e:
                     st.error(str(e))
                     return
             cit, inventadas = ia.citadas(g["texto"], refs)
             st.session_state.ult = {"pedido": pedido.strip(), "resposta": g["resposta"], "fundamentacao": g["fundamentacao"], "notas": g["notas"],
-                                    "refs": refs, "cit": cit, "inventadas": inventadas, "problemas": g["problemas"],
+                                    "refs": refs, "cit": cit, "inventadas": inventadas, "problemas": g["problemas"], "faltando": g["faltando"],
                                     "legal": b.conferir(g["resposta"] + "\n" + g["fundamentacao"], refs)}
 
     u = st.session_state.get("ult")
@@ -291,6 +303,8 @@ def gerador(b, chave, ativa):
     st.html(f'<div class="ia-tit">Sugestão de resposta ao cidadão (rascunho)</div><div class="rascunho">{com_citacoes(u["resposta"], refs)}</div>')
     if u.get("problemas"):
         st.warning("Atenção: " + "; ".join(u["problemas"]) + ". Revise ou gere de novo.")
+    elif u.get("faltando"):
+        st.warning(f"Perguntas sem resposta numerada na minuta: {ia.faixas(u['faltando'])}.")
     if not cit:
         st.warning("A IA não indicou nenhuma referência válida. Revise com atenção redobrada.")
     if u["inventadas"]:
@@ -457,7 +471,7 @@ lg = logos()
 with st.container(horizontal=True, vertical_alignment="center", key="cab"):
     st.html(f'<div class="marca"><img class="logo-clara" alt="Dataprev" src="data:image/png;base64,{lg["cor"]}">'
             f'<img class="logo-escura" alt="Dataprev" src="data:image/png;base64,{lg["branca"]}"><span class="sep"></span>'
-            '<span class="nome"><b>Painel LAI</b>Lei de Acesso à Informação · dados abertos da CGU</span></div>', width="stretch")
+            '<span class="nome"><b>Painel L(AI)</b>Lei de Acesso à Informação · dados abertos da CGU</span></div>', width="stretch")
     st.segmented_control("Tema", list(TEMAS), default="Automático", required=True, key="tema", label_visibility="collapsed")
 with st.container(horizontal=True, key="abas"):
     for i, p in enumerate(PAGINAS):

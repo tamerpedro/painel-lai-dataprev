@@ -7,7 +7,7 @@ Elaborado por: pedro.tamer@dataprev.gov.br
 
 ## Páginas do app (Streamlit)
 
-1. **Pedidos e respostas (IA)**: cole um pedido novo e receba uma minuta de resposta ao cidadão, separada da fundamentação (uso interno) e das notas para o respondente, com as referências usadas ([H#] respostas anteriores, com link para a Busca LAI e os recursos que tiveram; [L#] legislação, com o motivo da seleção), avisos sobre citações legais que não conferem com as fontes, cópia do texto e exportação para Word. O aviso "A IA pode cometer erros" é obrigatório.
+1. **Pedidos e respostas (IA)**: cole um pedido novo (até 8.000 caracteres; perguntas numeradas são conferidas uma a uma) e receba uma minuta de resposta ao cidadão, separada da fundamentação (uso interno) e das notas para o respondente, com as referências usadas ([H#] respostas anteriores, com link para a Busca LAI e os recursos que tiveram; [L#] legislação, com o motivo da seleção), avisos sobre citações legais que não conferem com as fontes, cópia do texto e exportação para Word. O aviso "A IA pode cometer erros" é obrigatório.
 2. **FalaBR**: pedidos de todos os órgãos no ano corrente.
 3. **A Dataprev na LAI**: série histórica da Dataprev (2012 em diante), recursos e lista de pedidos e respostas.
 4. **Atualizar dados**: datas dos dados, botão "Atualizar agora" (dispara a rotina do GitHub; pede a senha) e o painel offline em arquivo único.
