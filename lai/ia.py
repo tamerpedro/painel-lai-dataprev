@@ -23,8 +23,11 @@ from lai.legislacao import legislacao
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 URL = "https://bedrock-mantle.sa-east-1.api.aws/v1/chat/completions"
 MODELO = "zai.glm-5"
-MAX_TOKENS, TIMEOUT = 4000, 150
-LIM = {"pedido": 4000, "hist": 8, "histTop": 3, "leg": 8, "legTema": 5, "legPrec": 3, "legBusca": 3,
+# zai.glm-5 no Bedrock: contexto de 200 mil tokens e saída de até 128 mil. Uma consulta usa ~5 a 12 mil tokens de
+# entrada; 8 mil de saída cobrem pedidos com muitas perguntas (só o que é gerado é cobrado).
+MAX_TOKENS, TIMEOUT = 8000, 240
+MIN_PERGUNTAS = 3  # a partir de quantas perguntas numeradas a cobertura da minuta é conferida
+LIM = {"pedido": 8000, "hist": 8, "histTop": 3, "leg": 8, "legTema": 5, "legPrec": 3, "legBusca": 3,
        "histPedido": 900, "histResp": 1800, "histRespTop": 3500, "legTexto": 2000, "total": 60000}
 AVISO = "A IA pode cometer erros. O respondente é responsável pela revisão e pela versão final da resposta."
 URL_BUSCA = "https://buscalai.cgu.gov.br/busca/{}"
@@ -205,6 +208,39 @@ def nome_citacao(c):
     return c["artigo"].replace("Art.", "art.") + ((" do " if r.startswith(("Decreto", "ADCT")) else " da ") + r if r else "")
 
 
+# ---------- perguntas numeradas ----------
+RE_PERG = re.compile(r"(?:^|[\s:;?!.])\(?(\d{1,3})\s*[).\-–]\s+(?=\S)")
+RE_RESP_NUM = re.compile(r"^[ \t]*(?:[-•*][ \t]*)?(?:(?:pergunta|item|quest[aã]o)[ \t]*(?:n[º°o.]*[ \t]*)?)?(\d{1,3})[ \t]*[).\-–:º°]", re.I | re.M)
+
+
+def perguntas(pedido):
+    """Quantas perguntas numeradas em sequência (1, 2, 3…) o pedido tem; 0 se forem menos de MIN_PERGUNTAS."""
+    esperado = 1
+    for m in RE_PERG.finditer(pedido or ""):
+        if int(m.group(1)) == esperado:
+            esperado += 1
+    return esperado - 1 if esperado - 1 >= MIN_PERGUNTAS else 0
+
+
+def faixas(nums):
+    """[1, 2, 3, 7, 9, 10] -> '1–3, 7, 9–10'."""
+    out, nums = [], sorted(nums)
+    i = 0
+    while i < len(nums):
+        j = i
+        while j + 1 < len(nums) and nums[j + 1] == nums[j] + 1:
+            j += 1
+        out.append(str(nums[i]) if i == j else f"{nums[i]}–{nums[j]}")
+        i = j + 1
+    return ", ".join(out)
+
+
+def sem_resposta(resposta, n):
+    """Números de 1 a n que não aparecem como item na minuta."""
+    vistos = {int(x) for x in RE_RESP_NUM.findall(resposta or "")}
+    return [k for k in range(1, n + 1) if k not in vistos]
+
+
 # ---------- recursos ----------
 def recursos_de(p, rp):
     """Recursos do pedido: FalaBR (todas as instâncias) ou, sem eles, os publicados na Busca LAI."""
@@ -305,7 +341,11 @@ class Base:
         return [(motivos[i][0], motivos[i][1]) for i in ordem]
 
     def montar(self, pedido):
-        """Devolve (refs, mensagem). refs = [{tag, tipo:'H'|'L', p|l, rec|motivos}] na ordem enviada."""
+        """Devolve (refs, mensagem). refs = [{tag, tipo:'H'|'L', p|l, rec|motivos}] na ordem enviada.
+        Nada é cortado em silêncio: pedido acima do limite é recusado e, se a mensagem passar do total,
+        saem respostas anteriores inteiras (das menos parecidas), que então também saem das referências."""
+        if len(pedido) > LIM["pedido"]:
+            raise ErroIA(f"O pedido tem {len(pedido):,} caracteres; o limite é {LIM['pedido']:,}.".replace(",", "."))
         ano_atual = date.today().year
 
         def recencia(p):
@@ -319,7 +359,12 @@ class Base:
         cand.sort(key=lambda x: -x[1])
         hist = [{"tag": f"H{i + 1}", "tipo": "H", "p": p, "rec": recursos_de(p, self.rp)} for i, (p, _) in enumerate(cand[: LIM["hist"]])]
         leg = [{"tag": f"L{i + 1}", "tipo": "L", "l": l, "motivos": m} for i, (l, m) in enumerate(self.escolher_leg(pedido, hist))]
+        n = perguntas(pedido)
         partes = [f"NOVO PEDIDO RECEBIDO:\n{pedido}\n"]
+        if n:
+            partes.append(f"ATENÇÃO: o pedido tem {n} perguntas numeradas (1 a {n}). Responda a todas, na mesma ordem e com a mesma numeração.")
+        elif (pedido or "").count("?") >= MIN_PERGUNTAS:
+            partes.append("ATENÇÃO: o pedido tem várias perguntas. Responda a cada uma, em itens numerados na ordem em que aparecem.")
         partes.append("TRECHOS DE LEGISLAÇÃO (use só os que se aplicam ao pedido):" + ("" if leg else "\n(nenhum trecho de legislação pertinente encontrado)"))
         for r in leg:
             l = r["l"]
@@ -327,18 +372,22 @@ class Base:
                           f"Motivo da seleção: {'; '.join(r['motivos'])}\n{corta(l['texto'], LIM['legTexto'])}")
         partes.append("\nRESPOSTAS ANTERIORES DA DATAPREV A PEDIDOS PARECIDOS (em ordem de semelhança; ter havido recurso não indica, por si só, "
                       "que a resposta estava errada):" + ("" if hist else "\n(nenhuma resposta anterior parecida)"))
+        blocos = []
         for i, r in enumerate(hist):
             p = r["p"]
             anx = [x[0] for x in p.get("anexos") or [] if re.search("resposta", x[2] if len(x) > 2 else "", re.I)]
             resumo = p.get("resumo") or ""
-            partes.append(
+            blocos.append(
                 f"[{r['tag']}] Protocolo {p['prot']}, pedido em {dbr(p.get('data'))}, respondido em {dbr(p.get('dataResp'))}, "
                 f"assunto: {p.get('assunto')}, decisão: {p.get('decisao')}\n"
                 f"Pedido: {corta((resumo + ' — ' if resumo and resumo != '-' else '') + (p.get('pedido') or ''), LIM['histPedido'])}\n"
                 f"Resposta ({len(p.get('resposta') or '')} caracteres): {corta(p.get('resposta'), LIM['histRespTop'] if i < LIM['histTop'] else LIM['histResp'])}\n"
                 f"Arquivos anexados à resposta: {', '.join(anx) if anx else 'nenhum'}\n"
                 f"Recursos: {recursos_txt(r['rec'])}")
-        msg = "\n\n".join(partes)[: LIM["total"]]
+        while blocos and len("\n\n".join(partes + blocos)) > LIM["total"]:
+            blocos.pop()
+            hist.pop()
+        msg = "\n\n".join(partes + blocos)
         return hist + leg, msg
 
     # --- conferência das citações legais ---
@@ -416,19 +465,20 @@ def chamar(msg, chave, sessao=requests):
     return txt
 
 
-def gerar(msg, refs, chave, sessao=requests):
+def gerar(msg, refs, chave, sessao=requests, pedido=""):
     """Chama a IA, separa as partes e confere a minuta; se ela vier vazia, genérica ou só com referências,
-    pede uma nova versão uma única vez. Devolve {texto, resposta, fundamentacao, notas, problemas, tentativas}."""
-    msgs = [{"role": "user", "content": msg}]
+    pede uma nova versão uma única vez. Devolve {texto, resposta, fundamentacao, notas, problemas, tentativas, faltando}."""
+    msgs, n = [{"role": "user", "content": msg}], perguntas(pedido)
     for tentativa in (1, 2):
         txt, fim = _post(msgs, chave, sessao)
         partes = separar(txt)
-        probs = problemas(partes, refs, fim)
+        probs = problemas(partes, refs, fim, n)
         if not probs or tentativa == 2:
             if not txt:
                 raise ErroIA("A IA não devolveu texto. Tente de novo.")
             partes.pop("bruta", None)
-            return {"texto": txt, **partes, "problemas": probs, "tentativas": tentativa}
+            return {"texto": txt, **partes, "problemas": probs, "tentativas": tentativa,
+                    "faltando": sem_resposta(partes["resposta"], n) if n else []}
         msgs += [{"role": "assistant", "content": txt or "(vazio)"}, {"role": "user", "content": pedido_correcao(probs)}]
 
 
@@ -497,7 +547,7 @@ RE_MODELO = re.compile(r"(?i)\[(?:sauda[cç][aã]o|corpo|texto da resposta|inser
 RE_REMETE = re.compile(r"(?i)(?:conforme|vide|ver|consulte|mesma) (?:a )?(?:resposta|respondido|informado) (?:ao|no|do|dada ao) (?:pedido|protocolo|nup)")
 
 
-def problemas(partes, refs, fim=None):
+def problemas(partes, refs, fim=None, n=0):
     """Motivos para não aceitar a minuta (lista vazia = ok)."""
     r, bruta, out = partes["resposta"], partes.get("bruta", partes["resposta"]), []
     if fim == "length" and not partes["notas"]:
@@ -515,6 +565,9 @@ def problemas(partes, refs, fim=None):
         out.append("a resposta ao cidadão remete a protocolos ou respostas de outros pedidos em vez de dar a informação")
     if len(re.findall(r"(?m)^\s*(?:[-•*]\s*)?(?:\[(?:H|L)\d+\]|Resposta anterior|Protocolo\s+\d)", bruta)) >= 2:
         out.append("a resposta ao cidadão lista referências em vez de responder")
+    falta = sem_resposta(r, n) if n and r else []
+    if falta:
+        out.append("faltou responder, com a numeração do pedido, " + (f"à pergunta {falta[0]}" if len(falta) == 1 else f"às perguntas {faixas(falta)}"))
     return out
 
 

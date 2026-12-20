@@ -147,7 +147,7 @@
   .ia .ciente input { margin-top: 3px; width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
   .ia .lin { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   .ia .cont { margin-left: auto; font-size: 12px; color: var(--muted); }
-  #ia-status.erro { color: var(--bad-text); }
+  #ia-status.erro, .ia .cont.erro { color: var(--bad-text); }
   .ia-saida { border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
   .ia-saida[hidden] { display: none; }
   .ia-saida h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0; }
@@ -245,14 +245,14 @@
   <div class="so-respostas">
   <h2 class="secao">Sugestão de resposta com IA</h2>
   <section class="card ia" id="ia">
-    <p class="muted" style="margin:0">Cole um novo pedido de acesso à informação. A IA consulta a legislação pertinente e as respostas anteriores da Dataprev (inclusive as que tiveram recurso, com essa informação indicada) e redige uma minuta de resposta, separada da fundamentação e das notas internas. <span id="ia-base"></span></p>
-    <textarea id="ia-pedido" rows="7" maxlength="4000" placeholder="Cole aqui o texto do pedido recebido…"></textarea>
+    <p class="muted" style="margin:0">Cole o texto do pedido recebido (até 8.000 caracteres), marque a caixa de ciência e clique em <b>Gerar sugestão</b>. Você recebe uma minuta de resposta ao cidadão, a fundamentação e as notas para a sua revisão (essas duas não vão para o cidadão) e a lista das respostas anteriores e das normas consultadas, com links. Antes de enviar, revise o texto e complete os pontos marcados com [COMPLETAR].<span id="ia-base" hidden></span></p>
+    <textarea id="ia-pedido" rows="7" placeholder="Cole aqui o texto do pedido recebido…"></textarea>
     <label class="ciente"><input type="checkbox" id="ia-ciente"><span><b>A IA pode cometer erros.</b> Estou ciente de que sou responsável por revisar a sugestão e pela versão final da resposta enviada ao cidadão.</span></label>
     <div class="lin">
       <button type="button" class="btn prim" id="ia-gerar" disabled>Gerar sugestão</button>
       <button type="button" class="btn" id="ia-config">Configurar IA</button>
       <span id="ia-status" class="muted" role="status" aria-live="polite"></span>
-      <span class="cont" id="ia-cont">0 / 4.000</span>
+      <span class="cont" id="ia-cont">0 / 8.000</span>
     </div>
     <div class="ia-saida" id="ia-saida" hidden>
       <h3>Sugestão de resposta ao cidadão (rascunho)</h3>

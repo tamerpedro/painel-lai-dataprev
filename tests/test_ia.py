@@ -256,11 +256,76 @@ class TestMinuta(unittest.TestCase):
         self.assertEqual(d[:2], b"PK")
 
 
+PEDIDO_LONGO = open(os.path.join(RAIZ, "tests", "dados", "pedido_8000.txt"), encoding="utf-8").read()
+
+
+def minuta_numerada(nums, extra=""):
+    itens = "\n".join(f"{k}) Em resposta ao item {k}, informamos que [COMPLETAR: dado do item {k}] conforme levantamento da área responsável." for k in nums)
+    return (f"RESPOSTA AO CIDADÃO:\nSenhor(a) cidadã(o),\n\nEm atenção ao seu pedido, seguem as respostas aos itens solicitados.\n\n{itens}\n\n"
+            f"Atenciosamente,\nOuvidoria\nDataprev\n\nFUNDAMENTAÇÃO (uso interno):\n- [H1] formato.\n\nNOTAS PARA O RESPONDENTE:\n- Base: parcial.{extra}")
+
+
+class TestPedidosLongos(unittest.TestCase):
+    """Limite de 8.000 caracteres, sem corte silencioso, e cobertura das perguntas numeradas."""
+
+    def test_limite_e_pedido_de_8000(self):
+        self.assertEqual(ia.LIM["pedido"], 8000)
+        self.assertLessEqual(len(PEDIDO_LONGO), 8000)
+        self.assertGreater(len(PEDIDO_LONGO), 7500)
+        refs, msg = BASE.montar(PEDIDO_LONGO)
+        self.assertIn(PEDIDO_LONGO, msg)  # o pedido vai inteiro
+        self.assertIn("40 perguntas numeradas (1 a 40)", msg)
+        self.assertLessEqual(len(msg), ia.LIM["total"])
+        with self.assertRaises(ia.ErroIA) as e:
+            BASE.montar(PEDIDO_LONGO + "x" * 100)
+        self.assertIn("o limite é 8.000", str(e.exception))
+
+    def test_sem_corte_silencioso_da_mensagem(self):
+        """Se a mensagem passar do total, saem respostas anteriores inteiras, e elas saem também das referências."""
+        antigo = ia.LIM["total"]
+        try:
+            ia.LIM["total"] = 20000
+            refs, msg = BASE.montar(PEDIDO_LONGO)
+        finally:
+            ia.LIM["total"] = antigo
+        self.assertLessEqual(len(msg), 20000)
+        hs = [r for r in refs if r["tipo"] == "H"]
+        self.assertLess(len(hs), ia.LIM["hist"])
+        for r in hs:
+            self.assertIn(f"[{r['tag']}] Protocolo {r['p']['prot']}", msg)
+        self.assertNotIn(f"[H{len(hs) + 1}] Protocolo", msg)
+        self.assertTrue(msg.rstrip().endswith(ia.recursos_txt(hs[-1]["rec"])))
+
+    def test_perguntas(self):
+        self.assertEqual(ia.perguntas(PEDIDO_LONGO), 40)
+        self.assertEqual(ia.perguntas("Solicito: 1) o contrato; 2) os aditivos; 3. as notas fiscais; 4 - os pagamentos."), 4)
+        self.assertEqual(ia.perguntas("Solicito o contrato nº 12.527/2011, de 2023. Grato."), 0)
+        self.assertEqual(ia.perguntas("1) só uma 2) e duas"), 0)  # menos de 3: não confere
+        self.assertEqual(ia.faixas([1, 2, 3, 7, 9, 10]), "1–3, 7, 9–10")
+
+    def test_minuta_que_pula_perguntas(self):
+        refs, _ = BASE.montar(PEDIDO_LONGO)
+        completa = ia.separar(minuta_numerada(range(1, 41)))
+        self.assertEqual(ia.problemas(completa, refs, None, 40), [])
+        falha = ia.separar(minuta_numerada([k for k in range(1, 41) if k not in (7, 8, 9, 30)]))
+        self.assertIn("faltou responder, com a numeração do pedido, às perguntas 7–9, 30", ia.problemas(falha, refs, None, 40))
+
+    def test_gerar_pede_as_perguntas_que_faltaram(self):
+        refs, msg = BASE.montar(PEDIDO_LONGO)
+        s = Sessao(minuta_numerada(range(1, 21)), minuta_numerada(range(1, 41)))
+        g = ia.gerar(msg, refs, "chave-falsa", s, pedido=PEDIDO_LONGO)
+        self.assertEqual((g["tentativas"], g["problemas"], g["faltando"]), (2, [], []))
+        self.assertIn("perguntas 21–40", s.enviados[1]["messages"][-1]["content"])
+        self.assertEqual(s.enviados[0]["max_tokens"], 8000)
+        g = ia.gerar(msg, refs, "chave-falsa", Sessao(minuta_numerada(range(1, 21)), minuta_numerada(range(1, 36))), pedido=PEDIDO_LONGO)
+        self.assertEqual(g["faltando"], list(range(36, 41)))
+
+
 class TestPrompt(unittest.TestCase):
     def test_prompt_pede_as_tres_partes_e_proibe_invencao(self):
         pr = ia.prompt()
         for t in ("RESPOSTA AO CIDADÃO:", "FUNDAMENTAÇÃO (uso interno):", "NOTAS PARA O RESPONDENTE:", "NÃO INVENTE", "[COMPLETAR:",
-                  "Ter havido recurso NÃO significa"):
+                  "Ter havido recurso NÃO significa", "PEDIDO COM VÁRIAS PERGUNTAS"):
             self.assertIn(t, pr)
         self.assertNotIn("sem recurso", pr)
 
