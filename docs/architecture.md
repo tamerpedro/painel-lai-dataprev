@@ -239,7 +239,7 @@ flowchart TB
 
 ## Estimativa de Custo
 
-- **Mensal agora:** de US$ 0 a 15 (pedidos longos, de até 8.000 caracteres, custam de 2 a 3 vezes uma consulta comum).
+- **Mensal agora:** de US$ 0 a 15 (pedidos longos, de até 8.000 caracteres, custam de 2 a 3 vezes uma consulta comum; com 16 ou mais perguntas numeradas, vão em blocos e custam de 4 a 8 consultas, ver ADR-019).
   - O HTML e o GitHub Pages são grátis, e não há servidor.
   - A IA é o único custo. Uma consulta usa cerca de 8 mil tokens de entrada e 1 mil de saída. Com 500 consultas por mês, são cerca de 4 milhões de tokens de entrada e 0,5 milhão de saída. **Confirme o preço do zai.glm-5 no Bedrock em sa-east-1**: com US$ 1 a 3 por milhão de tokens, fica entre US$ 5 e 15 por mês.
 - **Mensal no próximo estágio** (mais de 30 usuários, cerca de 3 mil consultas por mês e proxy): de US$ 30 a 90 de IA, mais de US$ 1 a 2 de Lambda e Secrets Manager.
@@ -307,7 +307,13 @@ flowchart TB
 - **Escolha:** o limite do pedido passou de 4.000 para 8.000 caracteres e `max_tokens` de 4.000 para 8.000 (timeout de 240 s). O campo não corta mais o texto colado: mostra a contagem e bloqueia o envio acima do limite com mensagem clara. Se a mensagem passar de 60 mil caracteres, saem respostas anteriores inteiras (as menos parecidas), que também saem das referências; nada é cortado no meio. Com 3 ou mais perguntas numeradas, a IA é instruída a responder a todas com a mesma numeração, e a minuta é conferida: as que faltarem geram a nova tentativa e, se continuarem faltando, um aviso com os números.
 - **Por quê:** pedidos reais longos (um com 92 perguntas). O `zai.glm-5` no Bedrock tem 200 mil tokens de contexto e até 128 mil de saída; uma consulta com pedido de 8.000 caracteres usa cerca de 43 mil caracteres (~12 a 14 mil tokens), menos de 10% do contexto.
 - **Custo da escolha:** pedidos longos levam mais tempo (até ~4 min) e custam mais por gerar mais texto. Em um único passo, a busca de respostas anteriores e de legislação é feita para o pedido inteiro, o que dilui a relevância quando há muitos temas.
-- **Revisar quando:** pedidos com dezenas de perguntas de temas diferentes continuarem saindo superficiais (proposta: processar em blocos, cada um com a sua busca).
+- **Revisar quando:** pedidos com dezenas de perguntas de temas diferentes continuarem saindo superficiais (resolvido em parte pelo ADR-019).
+
+### ADR-019: Pedidos com muitas perguntas numeradas processados em blocos
+- **Escolha:** com 16 ou mais perguntas numeradas, o pedido é dividido em blocos de até 12 perguntas (no máximo 8 blocos), com a numeração original e a abertura do pedido em cada bloco como contexto (`dividir`). Cada bloco tem a sua busca de respostas anteriores e de legislação e a sua chamada à IA, com uma nova tentativa própria; até 3 blocos rodam ao mesmo tempo (threads no Python, fila de 3 promessas no navegador), com barra/indicador de progresso. A junção é feita pelo código, sem outra chamada à IA (`consolidar`): itens na ordem, uma saudação (só no 1º bloco) e uma assinatura (só no último), referências numa lista única sem repetição com as etiquetas [H#]/[L#] renumeradas, fundamentação sem linhas repetidas, notas marcadas com as perguntas do bloco e a lista das perguntas sem resposta. Um bloco que falhar vira um item [COMPLETAR] com nota; só dá erro se todos falharem. Conta como um uso no limite por hora.
+- **Por quê:** num passo só, a busca é feita para o pedido inteiro e dilui a relevância quando há muitos temas, e a saída longa tende a pular ou resumir perguntas. Cada bloco tem ~10 a 12 mil tokens de entrada.
+- **Custo da escolha:** mais tokens: 40 perguntas = 4 chamadas; 92 perguntas = 8 chamadas (~80 mil tokens de entrada, 6 a 7 vezes uma consulta comum, ordem de US$ 0,10 a 0,30). A transição entre blocos pode sair repetitiva; o app avisa que a minuta foi juntada e se houver mais de um encerramento. A lista de referências fica maior.
+- **Revisar quando:** a junção sair incoerente nos testes reais (opção: uma chamada final curta só para revisar introdução e encerramento) ou o custo pesar.
 
 ## Changelog
 
@@ -319,6 +325,7 @@ flowchart TB
 | 2026-12-14 | Pedido do usuário | "Atualizar dados" virou a 4ª aba (seção da casca); rodapé "Elaborado por: pedro.tamer@dataprev.gov.br" |
 | 2026-12-14 | Migração para Streamlit + GitHub | ADR-012 e ADR-013; Streamlit e Actions saíram de "Não Usar"/"Adicionar Depois"; legislação em `legislacao/` na raiz |
 | 2026-12-14 | Visual do painel HTML no Streamlit e botão "Atualizar agora" | Tema claro/escuro no app; ADR-014 (dispara a rotina pelo app com GITHUB_TOKEN); painéis refeitos quando os dados mudam |
+| 2026-12-20 | Pedidos com muitas perguntas | ADR-019 (blocos com busca e chamada próprias, até 3 em paralelo, junção pelo código) |
 | 2026-12-20 | Pedidos longos e nome "Painel L(AI)" | ADR-018 (8.000 caracteres, sem corte silencioso, cobertura das perguntas numeradas); instruções da página da IA reescritas para o respondente |
 | 2026-12-20 | Melhorias pedidas pela Ouvidoria após testes | ADR-015 (respostas com recurso na base), ADR-016 (legislação por tema/precedente + conferência), ADR-017 (minuta em três partes + nova tentativa); `tests/test_ia.py` |
 

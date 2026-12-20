@@ -14,6 +14,7 @@ A chave do Bedrock vem de st.secrets/variável de ambiente e nunca é gravada em
 """
 import io, json, math, os, re, unicodedata
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
 
 import requests
@@ -27,7 +28,9 @@ MODELO = "zai.glm-5"
 # entrada; 8 mil de saída cobrem pedidos com muitas perguntas (só o que é gerado é cobrado).
 MAX_TOKENS, TIMEOUT = 8000, 240
 MIN_PERGUNTAS = 3  # a partir de quantas perguntas numeradas a cobertura da minuta é conferida
-LIM = {"pedido": 8000, "hist": 8, "histTop": 3, "leg": 8, "legTema": 5, "legPrec": 3, "legBusca": 3,
+# Pedidos com muitas perguntas numeradas (>= blocoMin) vão em blocos de ~blocoTam perguntas (no máximo blocoMax
+# blocos), cada um com a sua busca e a sua chamada à IA, até `paralelo` ao mesmo tempo; depois são consolidados.
+LIM = {"blocoMin": 16, "blocoTam": 12, "blocoMax": 8, "paralelo": 3, "pedido": 8000, "hist": 8, "histTop": 3, "leg": 8, "legTema": 5, "legPrec": 3, "legBusca": 3,
        "histPedido": 900, "histResp": 1800, "histRespTop": 3500, "legTexto": 2000, "total": 60000}
 AVISO = "A IA pode cometer erros. O respondente é responsável pela revisão e pela versão final da resposta."
 URL_BUSCA = "https://buscalai.cgu.gov.br/busca/{}"
@@ -236,9 +239,36 @@ def faixas(nums):
 
 
 def sem_resposta(resposta, n):
-    """Números de 1 a n que não aparecem como item na minuta."""
+    """Números (de 1 a n, ou da lista n) que não aparecem como item na minuta."""
     vistos = {int(x) for x in RE_RESP_NUM.findall(resposta or "")}
-    return [k for k in range(1, n + 1) if k not in vistos]
+    return [k for k in (range(1, n + 1) if isinstance(n, int) else n) if k not in vistos]
+
+
+def dividir(pedido):
+    """Pedido com LIM['blocoMin'] ou mais perguntas numeradas -> blocos [{i, m, n, de, ate, texto}], cada um com a
+    abertura do pedido (contexto) e as suas perguntas com a numeração original; [] se não precisar dividir."""
+    n = perguntas(pedido)
+    if n < LIM["blocoMin"]:
+        return []
+    inicios, esperado = [], 1
+    for mt in RE_PERG.finditer(pedido):
+        if int(mt.group(1)) == esperado:
+            ini = mt.start(1)
+            if ini > 0 and pedido[ini - 1] == "(":
+                ini -= 1
+            inicios.append(ini)
+            esperado += 1
+    abertura = pedido[: inicios[0]].strip()
+    itens = [pedido[inicios[k]: inicios[k + 1] if k + 1 < n else len(pedido)].strip() for k in range(n)]
+    tam = math.ceil(n / min(LIM["blocoMax"], math.ceil(n / LIM["blocoTam"])))
+    out = []
+    for de in range(1, n + 1, tam):
+        ate = min(n, de + tam - 1)
+        out.append({"i": len(out) + 1, "n": n, "de": de, "ate": ate,
+                    "texto": (abertura + "\n\n" if abertura else "") + "\n".join(itens[de - 1: ate])})
+    for b in out:
+        b["m"] = len(out)
+    return out
 
 
 # ---------- recursos ----------
@@ -340,13 +370,15 @@ class Base:
             ordem += [i for i in grupos["B"] if i not in ordem][: LIM["legBusca"]]
         return [(motivos[i][0], motivos[i][1]) for i in ordem]
 
-    def montar(self, pedido):
+    def montar(self, pedido, bloco=None):
         """Devolve (refs, mensagem). refs = [{tag, tipo:'H'|'L', p|l, rec|motivos}] na ordem enviada.
+        Com `bloco` (de dividir), a busca e a mensagem usam só o texto do bloco (abertura + as suas perguntas).
         Nada é cortado em silêncio: pedido acima do limite é recusado e, se a mensagem passar do total,
         saem respostas anteriores inteiras (das menos parecidas), que então também saem das referências."""
         if len(pedido) > LIM["pedido"]:
             raise ErroIA(f"O pedido tem {len(pedido):,} caracteres; o limite é {LIM['pedido']:,}.".replace(",", "."))
         ano_atual = date.today().year
+        texto = bloco["texto"] if bloco else pedido
 
         def recencia(p):
             try:
@@ -355,13 +387,25 @@ class Base:
                 a = 2012
             return max(0.0, 1 - (ano_atual - a) / 12)
 
-        cand = [(p, s * (1 + 0.2 * recencia(p))) for p, s in self.ih.buscar(pedido, LIM["hist"] * 2)]
+        cand = [(p, s * (1 + 0.2 * recencia(p))) for p, s in self.ih.buscar(texto, LIM["hist"] * 2)]
         cand.sort(key=lambda x: -x[1])
         hist = [{"tag": f"H{i + 1}", "tipo": "H", "p": p, "rec": recursos_de(p, self.rp)} for i, (p, _) in enumerate(cand[: LIM["hist"]])]
-        leg = [{"tag": f"L{i + 1}", "tipo": "L", "l": l, "motivos": m} for i, (l, m) in enumerate(self.escolher_leg(pedido, hist))]
+        leg = [{"tag": f"L{i + 1}", "tipo": "L", "l": l, "motivos": m} for i, (l, m) in enumerate(self.escolher_leg(texto, hist))]
         n = perguntas(pedido)
-        partes = [f"NOVO PEDIDO RECEBIDO:\n{pedido}\n"]
-        if n:
+        if bloco:
+            b = bloco
+            partes = [f"NOVO PEDIDO RECEBIDO (bloco {b['i']} de {b['m']}: perguntas {b['de']} a {b['ate']} de um pedido com {b['n']} perguntas "
+                      f"numeradas; a abertura do pedido vem junto como contexto):\n{texto}\n",
+                      f"ATENÇÃO: responda SOMENTE às perguntas {b['de']} a {b['ate']}, uma por item e com a numeração original; as demais são "
+                      "respondidas em outros blocos e juntadas depois. "
+                      + ("Comece com a saudação e uma frase de introdução; não escreva encerramento nem assinatura." if b["i"] == 1 else
+                         "Não escreva saudação nem introdução; termine com o encerramento e a assinatura." if b["i"] == b["m"] else
+                         "Não escreva saudação, introdução, encerramento nem assinatura: só os itens.")]
+        else:
+            partes = [f"NOVO PEDIDO RECEBIDO:\n{pedido}\n"]
+        if bloco:
+            pass  # a instrução do bloco já diz quais perguntas responder
+        elif n:
             partes.append(f"ATENÇÃO: o pedido tem {n} perguntas numeradas (1 a {n}). Responda a todas, na mesma ordem e com a mesma numeração.")
         elif (pedido or "").count("?") >= MIN_PERGUNTAS:
             partes.append("ATENÇÃO: o pedido tem várias perguntas. Responda a cada uma, em itens numerados na ordem em que aparecem.")
@@ -389,6 +433,34 @@ class Base:
             hist.pop()
         msg = "\n\n".join(partes + blocos)
         return hist + leg, msg
+
+    # --- geração (um passo ou em blocos) ---
+    def sugerir(self, pedido, chave, sessao=requests, progresso=None):
+        """Gera a sugestão. Pedidos com muitas perguntas numeradas vão em blocos (até LIM['paralelo'] ao mesmo tempo),
+        consolidados numa minuta só; progresso(feitos, total) é chamado a cada bloco pronto. Devolve o mesmo que
+        gerar(), mais refs e blocos (0 = um passo só)."""
+        blocos = dividir(pedido)
+        if not blocos:
+            refs, msg = self.montar(pedido)
+            return dict(gerar(msg, refs, chave, sessao, pedido=pedido), refs=refs, blocos=0)
+
+        def um(b):
+            refs, msg = self.montar(pedido, b)
+            try:
+                return dict(gerar(msg, refs, chave, sessao, nums=list(range(b["de"], b["ate"] + 1))), refs=refs, bloco=b)
+            except ErroIA as e:
+                return {"refs": refs, "bloco": b, "erro": str(e), "resposta": "", "fundamentacao": "", "notas": "", "problemas": [], "tentativas": 0}
+
+        res = [None] * len(blocos)
+        with ThreadPoolExecutor(LIM["paralelo"]) as ex:
+            futs = {ex.submit(um, b): k for k, b in enumerate(blocos)}
+            for feitos, f in enumerate(as_completed(futs), 1):
+                res[futs[f]] = f.result()
+                if progresso:
+                    progresso(feitos, len(blocos))
+        if all(r.get("erro") for r in res):
+            raise ErroIA(res[0]["erro"])
+        return consolidar(res, blocos[0]["n"])
 
     # --- conferência das citações legais ---
     def conferir(self, texto, refs):
@@ -465,10 +537,10 @@ def chamar(msg, chave, sessao=requests):
     return txt
 
 
-def gerar(msg, refs, chave, sessao=requests, pedido=""):
+def gerar(msg, refs, chave, sessao=requests, pedido="", nums=None):
     """Chama a IA, separa as partes e confere a minuta; se ela vier vazia, genérica ou só com referências,
     pede uma nova versão uma única vez. Devolve {texto, resposta, fundamentacao, notas, problemas, tentativas, faltando}."""
-    msgs, n = [{"role": "user", "content": msg}], perguntas(pedido)
+    msgs, n = [{"role": "user", "content": msg}], (nums if nums is not None else perguntas(pedido))
     for tentativa in (1, 2):
         txt, fim = _post(msgs, chave, sessao)
         partes = separar(txt)
@@ -480,6 +552,56 @@ def gerar(msg, refs, chave, sessao=requests, pedido=""):
             return {"texto": txt, **partes, "problemas": probs, "tentativas": tentativa,
                     "faltando": sem_resposta(partes["resposta"], n) if n else []}
         msgs += [{"role": "assistant", "content": txt or "(vazio)"}, {"role": "user", "content": pedido_correcao(probs)}]
+
+
+def consolidar(res, n):
+    """Junta os blocos numa minuta só: itens na ordem, referências renumeradas sem repetição ([H#]/[L#] de cada bloco
+    viram as etiquetas da lista única), fundamentação sem linhas repetidas, notas marcadas com as perguntas do bloco
+    e as perguntas sem resposta. res = [{bloco, refs, resposta, fundamentacao, notas, problemas, tentativas, erro?}]."""
+    novas, chaves, conta, probs = [], {}, {"H": 0, "L": 0}, []
+    resp, fund, notas, vistas = [], [], [], set()
+    for r in res:
+        b, mapa = r["bloco"], {}
+        for ref in r["refs"]:
+            k = (ref["tipo"], ref["p"]["id"] if ref["tipo"] == "H" else ref["l"]["_i"])
+            if k not in chaves:
+                conta[ref["tipo"]] += 1
+                chaves[k] = dict(ref, tag=f"{ref['tipo']}{conta[ref['tipo']]}")
+                novas.append(chaves[k])
+            mapa[ref["tag"]] = chaves[k]["tag"]
+        estranhas = []
+
+        def retag(s):
+            def um(m):
+                if m.group(1) in mapa:
+                    return f"[{mapa[m.group(1)]}]"
+                estranhas.append(m.group(1))
+                return f"[{m.group(1)}?]"
+            return re.sub(r"\[((?:H|L)\d+)\]", um, s or "")
+        faixa = f"perguntas {b['de']}–{b['ate']}"
+        if r.get("erro"):
+            resp.append(f"[COMPLETAR: respostas às perguntas {b['de']} a {b['ate']}]")
+            notas.append(f"- ({faixa}) a IA não respondeu este bloco: {r['erro']}")
+            continue
+        if r["resposta"].strip():
+            resp.append(r["resposta"].strip())
+        for linha in retag(r["fundamentacao"]).splitlines():
+            if linha.strip() and linha.strip() not in vistas:
+                vistas.add(linha.strip())
+                fund.append(linha.strip())
+        for linha in retag(r["notas"]).splitlines():
+            if linha.strip():
+                notas.append(f"- ({faixa}) " + re.sub(r"^[-•*]\s*", "", linha.strip()))
+        # as perguntas que faltaram aparecem uma vez só, em "faltando", para o pedido todo
+        probs += [f"bloco {b['i']} ({faixa}): {p}" for p in r["problemas"] if not p.startswith("faltou responder")]
+        if estranhas:
+            probs.append(f"bloco {b['i']} ({faixa}): citou {', '.join('[' + t + ']' for t in dict.fromkeys(estranhas))}, que não estavam entre as fontes enviadas")
+    resposta, fundamentacao, notas_txt = "\n\n".join(resp), "\n".join(fund), "\n".join(notas)
+    if len(re.findall(r"(?im)^\s*(?:atenciosamente|cordialmente|respeitosamente)\b", resposta)) > 1:
+        probs.append("a minuta juntada tem mais de um encerramento ou assinatura; deixe só o do fim")
+    return {"texto": f"RESPOSTA AO CIDADÃO:\n{resposta}\n\nFUNDAMENTAÇÃO (uso interno):\n{fundamentacao}\n\nNOTAS PARA O RESPONDENTE:\n{notas_txt}",
+            "resposta": resposta, "fundamentacao": fundamentacao, "notas": notas_txt, "problemas": probs,
+            "tentativas": sum(r.get("tentativas", 0) for r in res), "faltando": sem_resposta(resposta, n), "refs": novas, "blocos": len(res)}
 
 
 # ---------- saída ----------

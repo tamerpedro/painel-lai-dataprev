@@ -11,7 +11,9 @@
   const PROMPT = /*__PROMPT__*/'';
   const TEMAS = /*__TEMAS__*/{normas: {}, temas: [], nucleo: [], outraNorma: '$^'};
   const MIN_PERGUNTAS = 3;
-  const LIM = {pedido: 8000, hist: 8, histTop: 3, leg: 8, legTema: 5, legPrec: 3, legBusca: 3,
+  // Pedidos com muitas perguntas numeradas (>= blocoMin) vão em blocos de ~blocoTam perguntas (no máximo blocoMax
+  // blocos), cada um com a sua busca e a sua chamada à IA, até `paralelo` ao mesmo tempo; depois são consolidados.
+  const LIM = {blocoMin: 16, blocoTam: 12, blocoMax: 8, paralelo: 3, pedido: 8000, hist: 8, histTop: 3, leg: 8, legTema: 5, legPrec: 3, legBusca: 3,
     histPedido: 900, histResp: 1800, histRespTop: 3500, legTexto: 2000, total: 60000};
   const AVISO = 'A IA pode cometer erros. O respondente é responsável pela revisão e pela versão final da resposta.';
   const CH = 'painel-lai-ia-chave';
@@ -166,9 +168,32 @@
     }
     return out.join(', ');
   }
+  // Números (de 1 a n, ou da lista n) que não aparecem como item na minuta.
   function semResposta(resposta, n) {
     const vistos = new Set([...(resposta || '').matchAll(RE_RESP_NUM)].map((m) => +m[1]));
-    const out = []; for (let k = 1; k <= n; k++) if (!vistos.has(k)) out.push(k);
+    const lista = Array.isArray(n) ? n : Array.from({length: n}, (_, k) => k + 1);
+    return lista.filter((k) => !vistos.has(k));
+  }
+  // Pedido com LIM.blocoMin ou mais perguntas numeradas -> blocos [{i, m, n, de, ate, texto}], cada um com a abertura
+  // do pedido (contexto) e as suas perguntas com a numeração original; [] se não precisar dividir.
+  function dividir(pedido) {
+    const n = perguntas(pedido);
+    if (n < LIM.blocoMin) return [];
+    const inicios = []; let esperado = 1;
+    for (const m of pedido.matchAll(RE_PERG)) if (+m[1] === esperado) {
+      let ini = m.index + m[0].search(/\d/);
+      if (ini > 0 && pedido[ini - 1] === '(') ini--;
+      inicios.push(ini); esperado++;
+    }
+    const abertura = pedido.slice(0, inicios[0]).trim();
+    const itens = inicios.map((ini, k) => pedido.slice(ini, k + 1 < n ? inicios[k + 1] : pedido.length).trim());
+    const tam = Math.ceil(n / Math.min(LIM.blocoMax, Math.ceil(n / LIM.blocoTam)));
+    const out = [];
+    for (let de = 1; de <= n; de += tam) {
+      const ate = Math.min(n, de + tam - 1);
+      out.push({i: out.length + 1, n, de, ate, texto: (abertura ? abertura + '\n\n' : '') + itens.slice(de - 1, ate).join('\n')});
+    }
+    out.forEach((b) => { b.m = out.length; });
     return out;
   }
 
@@ -240,19 +265,31 @@
   // ---------- montagem da consulta ----------
   // Nada é cortado em silêncio: pedido acima do limite é recusado e, se a mensagem passar do total,
   // saem respostas anteriores inteiras (das menos parecidas), que então também saem das referências.
-  function montar(pedido) {
+  // Com `bloco` (de dividir), a busca e a mensagem usam só o texto do bloco (abertura + as suas perguntas).
+  function montar(pedido, bloco = null) {
     if (pedido.length > LIM.pedido) throw new Error(`O pedido tem ${nf.format(pedido.length)} caracteres; o limite é ${nf.format(LIM.pedido)}.`);
     base();
     const anoAtual = new Date().getFullYear();
+    const texto = bloco ? bloco.texto : pedido;
     const recencia = (p) => Math.max(0, 1 - (anoAtual - (+String(p.data).slice(0, 4) || 2012)) / 12);
     // BM25 decide a semelhança; entre parecidos, um leve bônus (até 20%) para as respostas mais recentes,
     // que mostram a área e o formato usados hoje. Ter tido recurso não muda a ordem.
-    const hist = buscar(IX_H, pedido, LIM.hist * 2).map((r) => ({...r, s: r.score * (1 + 0.2 * recencia(r.doc))}))
+    const hist = buscar(IX_H, texto, LIM.hist * 2).map((r) => ({...r, s: r.score * (1 + 0.2 * recencia(r.doc))}))
       .sort((x, y) => y.s - x.s).slice(0, LIM.hist).map((r, i) => ({tag: 'H' + (i + 1), tipo: 'H', p: r.doc, rec: recursosDe(r.doc)}));
-    const leg = escolherLeg(pedido, hist).map(([l, m], i) => ({tag: 'L' + (i + 1), tipo: 'L', l, motivos: m}));
+    const leg = escolherLeg(texto, hist).map(([l, m], i) => ({tag: 'L' + (i + 1), tipo: 'L', l, motivos: m}));
     const n = perguntas(pedido);
-    const partes = [`NOVO PEDIDO RECEBIDO:\n${pedido}\n`];
-    if (n) partes.push(`ATENÇÃO: o pedido tem ${n} perguntas numeradas (1 a ${n}). Responda a todas, na mesma ordem e com a mesma numeração.`);
+    let partes;
+    if (bloco) {
+      const b = bloco;
+      partes = [`NOVO PEDIDO RECEBIDO (bloco ${b.i} de ${b.m}: perguntas ${b.de} a ${b.ate} de um pedido com ${b.n} perguntas ` +
+        `numeradas; a abertura do pedido vem junto como contexto):\n${texto}\n`,
+      `ATENÇÃO: responda SOMENTE às perguntas ${b.de} a ${b.ate}, uma por item e com a numeração original; as demais são ` +
+        'respondidas em outros blocos e juntadas depois. ' +
+        (b.i === 1 ? 'Comece com a saudação e uma frase de introdução; não escreva encerramento nem assinatura.'
+          : b.i === b.m ? 'Não escreva saudação nem introdução; termine com o encerramento e a assinatura.'
+            : 'Não escreva saudação, introdução, encerramento nem assinatura: só os itens.')];
+    } else partes = [`NOVO PEDIDO RECEBIDO:\n${pedido}\n`];
+    if (bloco) { /* a instrução do bloco já diz quais perguntas responder */ } else if (n) partes.push(`ATENÇÃO: o pedido tem ${n} perguntas numeradas (1 a ${n}). Responda a todas, na mesma ordem e com a mesma numeração.`);
     else if ((pedido.match(/\?/g) || []).length >= MIN_PERGUNTAS) partes.push('ATENÇÃO: o pedido tem várias perguntas. Responda a cada uma, em itens numerados na ordem em que aparecem.');
     partes.push('TRECHOS DE LEGISLAÇÃO (use só os que se aplicam ao pedido):' + (leg.length ? '' : '\n(nenhum trecho de legislação pertinente encontrado)'));
     for (const r of leg) partes.push(`[${r.tag}] ${r.l.norma}${r.l.artigo ? ' — ' + r.l.artigo : ''}\nMotivo da seleção: ${r.motivos.join('; ')}\n${corta(r.l.texto, LIM.legTexto)}`);
@@ -320,8 +357,8 @@
   }
   // Chama a IA, separa as partes e confere a minuta; se ela vier vazia, genérica ou só com referências,
   // pede uma nova versão uma única vez.
-  async function gerar(msg, refs, pedido) {
-    const msgs = [{role: 'user', content: msg}], n = perguntas(pedido);
+  async function gerar(msg, refs, pedido, nums = null) {
+    const msgs = [{role: 'user', content: msg}], n = nums || perguntas(pedido);
     for (const tentativa of [1, 2]) {
       const {txt, fim} = await post(msgs);
       const partes = separar(txt);
@@ -329,11 +366,72 @@
       if (!probs.length || tentativa === 2) {
         if (!txt) throw new Error('A IA não devolveu texto. Tente de novo.');
         delete partes.bruta;
-        return {texto: txt, ...partes, problemas: probs, tentativas: tentativa, faltando: n ? semResposta(partes.resposta, n) : []};
+        return {texto: txt, ...partes, problemas: probs, tentativas: tentativa, faltando: (Array.isArray(n) ? n.length : n) ? semResposta(partes.resposta, n) : []};
       }
-      st('A primeira versão não serviu como minuta; pedindo uma nova versão à IA…');
+      if (!nums) st('A primeira versão não serviu como minuta; pedindo uma nova versão à IA…');
       msgs.push({role: 'assistant', content: txt || '(vazio)'}, {role: 'user', content: pedidoCorrecao(probs)});
     }
+  }
+
+  // Junta os blocos numa minuta só: itens na ordem, referências renumeradas sem repetição ([H#]/[L#] de cada bloco
+  // viram as etiquetas da lista única), fundamentação sem linhas repetidas, notas marcadas com as perguntas do bloco
+  // e as perguntas sem resposta. res = [{bloco, refs, resposta, fundamentacao, notas, problemas, tentativas, erro?}].
+  function consolidar(res, n) {
+    const novas = [], chaves = new Map(), conta = {H: 0, L: 0}, vistas = new Set();
+    let probs = []; const resp = [], fund = [], notas = [];
+    for (const r of res) {
+      const b = r.bloco, mapa = new Map();
+      for (const ref of r.refs) {
+        const k = ref.tipo + '|' + (ref.tipo === 'H' ? ref.p.id : ref.l._i);
+        if (!chaves.has(k)) { conta[ref.tipo]++; const nv = {...ref, tag: ref.tipo + conta[ref.tipo]}; chaves.set(k, nv); novas.push(nv); }
+        mapa.set(ref.tag, chaves.get(k).tag);
+      }
+      const estranhas = [];
+      const retag = (s) => (s || '').replace(/\[((?:H|L)\d+)\]/g, (m, t) => { if (mapa.has(t)) return `[${mapa.get(t)}]`; estranhas.push(t); return `[${t}?]`; });
+      const faixa = `perguntas ${b.de}–${b.ate}`;
+      if (r.erro) {
+        resp.push(`[COMPLETAR: respostas às perguntas ${b.de} a ${b.ate}]`);
+        notas.push(`- (${faixa}) a IA não respondeu este bloco: ${r.erro}`);
+        continue;
+      }
+      if (r.resposta.trim()) resp.push(r.resposta.trim());
+      for (const l of retag(r.fundamentacao).split('\n')) { const t = l.trim(); if (t && !vistas.has(t)) { vistas.add(t); fund.push(t); } }
+      for (const l of retag(r.notas).split('\n')) if (l.trim()) notas.push(`- (${faixa}) ` + l.trim().replace(/^[-•*]\s*/, ''));
+      // as perguntas que faltaram aparecem uma vez só, em "faltando", para o pedido todo
+      probs = probs.concat(r.problemas.filter((p) => !p.startsWith('faltou responder')).map((p) => `bloco ${b.i} (${faixa}): ${p}`));
+      if (estranhas.length) probs.push(`bloco ${b.i} (${faixa}): citou ${[...new Set(estranhas)].map((t) => '[' + t + ']').join(', ')}, que não estavam entre as fontes enviadas`);
+    }
+    const resposta = resp.join('\n\n'), fundamentacao = fund.join('\n'), notasTxt = notas.join('\n');
+    if ((resposta.match(/^\s*(?:atenciosamente|cordialmente|respeitosamente)\b/gim) || []).length > 1) probs.push('a minuta juntada tem mais de um encerramento ou assinatura; deixe só o do fim');
+    return {texto: `RESPOSTA AO CIDADÃO:\n${resposta}\n\nFUNDAMENTAÇÃO (uso interno):\n${fundamentacao}\n\nNOTAS PARA O RESPONDENTE:\n${notasTxt}`,
+      resposta, fundamentacao, notas: notasTxt, problemas: probs, tentativas: res.reduce((a, r) => a + (r.tentativas || 0), 0),
+      faltando: semResposta(resposta, n), refs: novas, blocos: res.length};
+  }
+  // Gera a sugestão. Pedidos com muitas perguntas numeradas vão em blocos (até LIM.paralelo ao mesmo tempo),
+  // consolidados numa minuta só; progresso(feitos, total) é chamado a cada bloco pronto.
+  async function sugerir(pedido, progresso = null) {
+    const blocos = dividir(pedido);
+    if (!blocos.length) {
+      const {refs, msg} = montar(pedido);
+      return {...await gerar(msg, refs, pedido), refs, blocos: 0};
+    }
+    const res = new Array(blocos.length); let prox = 0, feitos = 0;
+    const um = async (b) => {
+      const {refs, msg} = montar(pedido, b);
+      const nums = Array.from({length: b.ate - b.de + 1}, (_, k) => b.de + k);
+      try { return {...await gerar(msg, refs, pedido, nums), refs, bloco: b}; }
+      catch (e) { return {refs, bloco: b, erro: e.message || String(e), resposta: '', fundamentacao: '', notas: '', problemas: [], tentativas: 0}; }
+    };
+    const trabalhador = async () => {
+      while (prox < blocos.length) {
+        const k = prox++;
+        res[k] = await um(blocos[k]);
+        feitos++; if (progresso) progresso(feitos, blocos.length);
+      }
+    };
+    await Promise.all(Array.from({length: Math.min(LIM.paralelo, blocos.length)}, trabalhador));
+    if (res.every((r) => r.erro)) throw new Error(res[0].erro);
+    return consolidar(res, blocos[0].n);
   }
 
   // ---------- exibição ----------
@@ -436,6 +534,7 @@
     const av = $('ia-aviso-ref');
     const inventadas = [...new Set((texto.match(/\[(?:H|L)\d+\]/g) || []).filter((x) => !refs.some((r) => `[${r.tag}]` === x)))];
     const msgs = [];
+    if (g && g.blocos) msgs.push(`Pedido com muitas perguntas: a minuta foi gerada em ${g.blocos} partes e juntada numa só. Confira a transição entre os itens e se a introdução e o encerramento estão adequados.`);
     if (probs.length) msgs.push('Atenção: ' + probs.join('; ') + '. Revise ou gere de novo.');
     const nPerg = perguntas(pedido);
     if (nPerg && !probs.some((p) => p.startsWith('faltou responder'))) {
@@ -560,9 +659,11 @@
     $('ia-gerar').disabled = true;
     try {
       st('Buscando referências no histórico e na legislação…');
-      const {refs, msg} = montar(pedido);
-      st(`Gerando sugestão com ${refs.filter((r) => r.tipo === 'H').length} respostas anteriores e ${refs.filter((r) => r.tipo === 'L').length} trechos de legislação… (pode levar até 1 minuto)`);
-      const g = await gerar(msg, refs, pedido);
+      const nb = dividir(pedido).length;
+      st(nb ? `Pedido com muitas perguntas: gerando a minuta em ${nb} partes (até ${LIM.paralelo} ao mesmo tempo)… Partes prontas: 0 de ${nb}.`
+        : 'Gerando a sugestão com as respostas anteriores e os trechos de legislação mais parecidos… (pode levar até 1 minuto)');
+      const g = await sugerir(pedido, (f, t) => st(`Pedido com muitas perguntas: gerando a minuta em ${t} partes… Partes prontas: ${f} de ${t}.`));
+      const refs = g.refs;
       mostrar(pedido, g.texto, refs, g);
       st('Sugestão pronta. Revise antes de usar.');
       $('ia-saida').scrollIntoView({behavior: 'smooth', block: 'start'});
@@ -582,5 +683,5 @@
   // window.Painel só existe depois do script principal, que vem depois deste.
   if (window.Painel) descreverBase(); else document.addEventListener('DOMContentLoaded', descreverBase);
   window.PainelIA = {montar, buscar: (q, k = 8) => { base(); return buscar(IX_H, q, k); }, termos, docx: () => docx(), mostrar, textoCompleto,
-    separar, problemas, conferir, citacoes, gerar, perguntas, semResposta, ultimo: () => ULT, base: () => ({n: BASE_N, comRecurso: COM_REC, leg: LEG.length})};
+    separar, problemas, conferir, citacoes, gerar, sugerir, dividir, consolidar, perguntas, semResposta, ultimo: () => ULT, base: () => ({n: BASE_N, comRecurso: COM_REC, leg: LEG.length})};
 })();
