@@ -188,6 +188,7 @@ CSS = """
 .ia-tit span { text-transform: none; letter-spacing: 0; font-weight: 400; }
 .rascunho { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; background: var(--panel); line-height: 1.6; font-size: 14.5px; color: var(--fg); overflow-wrap: anywhere; }
 .notas { border-left: 3px solid var(--warn); padding: 4px 0 4px 12px; font-size: 13.5px; color: var(--fg); }
+.notas.fund { border-left-color: var(--accent); }
 .cit { color: var(--accent); background: var(--hover); border-radius: 4px; padding: 0 4px; font-size: 12px; }
 .refs { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--fg); }
 .refs div { border-left: 3px solid var(--line); padding: 2px 0 2px 10px; }
@@ -236,9 +237,9 @@ def pagina_ia():
     b = base(versao())
     with st.container(key="ia_card"):
         leg = f"{len(b.leg):,} trechos de legislação." if b.leg else "nenhuma legislação carregada ainda (a IA usará só o histórico)."
-        st.html(f'<p style="margin:0;font-size:14px">Cole um novo pedido de acesso à informação. A IA consulta a legislação e as respostas anteriores da '
-                f'Dataprev que <b>não geraram recurso</b>, e sugere uma resposta citando as referências usadas. Base: '
-                f'{b.n:,} respostas sem recurso ({b.excluidos:,} descartadas por terem gerado recurso) e {leg}</p>'.replace(",", "."))
+        st.html(f'<p style="margin:0;font-size:14px">Cole um novo pedido de acesso à informação. A IA consulta a legislação pertinente e as respostas '
+                f'anteriores da Dataprev (inclusive as que tiveram recurso, com essa informação indicada) e redige uma minuta de resposta, separada da '
+                f'fundamentação e das notas internas. Base: {b.n:,} respostas anteriores ({b.com_recurso:,} delas tiveram recurso) e {leg}</p>'.replace(",", "."))
 
         chave, senha = segredo("BEDROCK_API_KEY"), segredo("APP_PASSWORD")
         if not chave or not senha:
@@ -274,32 +275,40 @@ def gerador(b, chave, ativa):
             with st.spinner("Buscando referências e gerando a sugestão… (pode levar até 1 minuto)"):
                 refs, msg = b.montar(pedido.strip())
                 try:
-                    texto = ia.chamar(msg, chave)
+                    g = ia.gerar(msg, refs, chave)
                 except ia.ErroIA as e:
                     st.error(str(e))
                     return
-            resposta, notas = ia.separar(texto)
-            cit, inventadas = ia.citadas(texto, refs)
-            st.session_state.ult = {"pedido": pedido.strip(), "resposta": resposta, "notas": notas, "refs": refs, "cit": cit, "inventadas": inventadas}
+            cit, inventadas = ia.citadas(g["texto"], refs)
+            st.session_state.ult = {"pedido": pedido.strip(), "resposta": g["resposta"], "fundamentacao": g["fundamentacao"], "notas": g["notas"],
+                                    "refs": refs, "cit": cit, "inventadas": inventadas, "problemas": g["problemas"],
+                                    "legal": b.conferir(g["resposta"] + "\n" + g["fundamentacao"], refs)}
 
     u = st.session_state.get("ult")
     if not u:
         return
     refs, cit = u["refs"], u["cit"]
-    st.html(f'<div class="ia-tit">Sugestão de resposta (rascunho)</div><div class="rascunho">{com_citacoes(u["resposta"], refs)}</div>')
+    st.html(f'<div class="ia-tit">Sugestão de resposta ao cidadão (rascunho)</div><div class="rascunho">{com_citacoes(u["resposta"], refs)}</div>')
+    if u.get("problemas"):
+        st.warning("Atenção: " + "; ".join(u["problemas"]) + ". Revise ou gere de novo.")
     if not cit:
-        st.warning("A IA não indicou nenhuma referência válida no texto. Revise com atenção redobrada.")
+        st.warning("A IA não indicou nenhuma referência válida. Revise com atenção redobrada.")
     if u["inventadas"]:
         st.warning(f"A IA citou {', '.join('[' + t + ']' for t in u['inventadas'])}, que não estão entre as fontes enviadas: confira e remova essas marcações.")
+    if u.get("legal"):
+        st.warning("Confira a fundamentação legal:\n" + "\n".join("- " + a for a in u["legal"]))
+    if u.get("fundamentacao"):
+        st.html(f'<div class="ia-tit">Fundamentação e fontes usadas <span>(uso interno, não vai para o cidadão)</span></div>'
+                f'<div class="notas fund">{com_citacoes(u["fundamentacao"], refs)}</div>')
     if u["notas"]:
         st.html(f'<div class="ia-tit">Notas para o respondente <span>(não vão para o cidadão)</span></div><div class="notas">{com_citacoes(u["notas"], refs)}</div>')
 
-    completo = ia.texto_completo(u["resposta"], u["notas"], refs, cit)
+    completo = ia.texto_completo(u["resposta"], u["notas"], refs, cit, u.get("fundamentacao", ""))
     with st.container(horizontal=True):
         with st.popover("Copiar texto"):
             st.caption("Use o ícone de copiar no canto do quadro.")
             st.code(completo, language=None, wrap_lines=True)
-        st.download_button("Exportar para Word", ia.docx(u["pedido"], u["resposta"], u["notas"], refs, cit),
+        st.download_button("Exportar para Word", ia.docx(u["pedido"], u["resposta"], u["notas"], refs, cit, u.get("fundamentacao", "")),
                            file_name=f"sugestao_resposta_LAI_{date.today().isoformat()}.docx",
                            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
 
@@ -307,6 +316,8 @@ def gerador(b, chave, ativa):
     for r in [r for r in refs if r["tag"] in cit] + [r for r in refs if r["tag"] not in cit]:
         lk = f' · <a href="{esc(ia.link(r))}" target="_blank" rel="noopener">abrir na Busca LAI</a>' if ia.link(r) else ""
         est = "citada na sugestão" if r["tag"] in cit else "consultada, não citada"
+        if r["tipo"] == "L" and r.get("motivos"):
+            est = "; ".join(r["motivos"]) + " · " + est
         linhas.append(f'<div class="{"citada" if r["tag"] in cit else ""}"><b>[{r["tag"]}]</b> {esc(ia.rotulo(r))}{lk} <span class="est">· {est}</span></div>')
     st.html('<div class="ia-tit">Referências</div><div class="refs">' + ("".join(linhas) or "Nenhuma referência foi encontrada para este pedido.") + "</div>")
     st.caption("Rascunho gerado com IA. " + ia.AVISO)

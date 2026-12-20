@@ -1,9 +1,14 @@
 """Assistente de respostas LAI no servidor (Streamlit).
 
 Mesmas regras de codigo/ia_respostas.js (versão do navegador):
-- histórico: só pedidos com decisão, com resposta publicada e SEM NENHUM recurso (FalaBR ou Busca LAI);
-- busca BM25 local no histórico e na legislação (legislacao/ na raiz);
-- prompt único em codigo/prompt_ia.md;
+- histórico: pedidos com decisão e com resposta publicada, COM ou SEM recurso; os recursos (FalaBR ou Busca LAI)
+  acompanham cada resposta como informação, sem excluir nem rebaixar a resposta;
+- busca BM25 local no histórico; a legislação (legislacao/ na raiz) é escolhida pelo mapa temático
+  (codigo/temas_legislacao.json), pelos dispositivos citados nas respostas anteriores mais parecidas e, só para
+  completar, por BM25 no núcleo LAI + Decreto 7.724 + Enunciados da CGU;
+- prompt único em codigo/prompt_ia.md; saída em três partes: resposta ao cidadão, fundamentação (uso interno) e notas;
+- a saída é conferida (minuta vazia, genérica ou que só remete a pedidos anteriores → uma nova tentativa) e as
+  citações legais são comparadas com as fontes enviadas;
 - referências mostradas = trechos enviados ([H#]/[L#]), nunca texto livre do modelo.
 A chave do Bedrock vem de st.secrets/variável de ambiente e nunca é gravada em arquivo.
 """
@@ -18,8 +23,9 @@ from lai.legislacao import legislacao
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 URL = "https://bedrock-mantle.sa-east-1.api.aws/v1/chat/completions"
 MODELO = "zai.glm-5"
-MAX_TOKENS, TIMEOUT = 2000, 150
-LIM = {"pedido": 4000, "hist": 8, "leg": 6, "histPedido": 900, "histResp": 1800, "legTexto": 1800, "total": 60000}
+MAX_TOKENS, TIMEOUT = 4000, 150
+LIM = {"pedido": 4000, "hist": 8, "histTop": 3, "leg": 8, "legTema": 5, "legPrec": 3, "legBusca": 3,
+       "histPedido": 900, "histResp": 1800, "histRespTop": 3500, "legTexto": 2000, "total": 60000}
 AVISO = "A IA pode cometer erros. O respondente é responsável pela revisão e pela versão final da resposta."
 URL_BUSCA = "https://buscalai.cgu.gov.br/busca/{}"
 
@@ -58,6 +64,11 @@ def corta(s, n):
     return s[:n] + "…" if len(s) > n else s
 
 
+def palavras(s):
+    """Texto sem acentos, só letras/números, entre espaços: para achar gatilhos no início de palavra."""
+    return " " + re.sub(r"[^a-z0-9]+", " ", _norm(s)).strip() + " "
+
+
 # ---------- BM25 ----------
 class Indice:
     def __init__(self, docs, texto_de):
@@ -86,32 +97,215 @@ class Indice:
         return [(self.docs[i], s) for s, i in res[:k]]
 
 
+# ---------- legislação: mapa temático e citações ----------
+def temas_json():
+    with open(os.path.join(RAIZ, "codigo", "temas_legislacao.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+TEMAS = temas_json()
+NORMAS = TEMAS["normas"]
+RE_NORMA = [(k, re.compile(v["padrao"])) for k, v in NORMAS.items() if k != "ENUN"]  # enunciado não tem "art."
+RE_OUTRA = re.compile(TEMAS["outraNorma"])
+RE_ART = re.compile(r"\bart(?:igo)?s?\.?\s*(\d+(?:\s*[o\u00ba\u00b0])?(?:-[a-z]\b)?(?:\s*(?:,|e)\s*\d+(?:\s*[o\u00ba\u00b0])?(?:-[a-z]\b)?)*)")
+RE_NUM = re.compile(r"(\d+)(?:\s*[o\u00ba\u00b0])?(-[a-z]\b)?")
+RE_PAR = re.compile(r"^\s*,?\s*(?:caput|\u00a7\s*(\d+)|paragrafo unico)")
+# Continuação de lista: "arts. 173 da Constituição, 155 da Lei 6.404 e 86, § 4º da Lei 13.303".
+RE_CONT = re.compile(r"(?:,|\be\b)\s*(\d+)(?:\s*[o\u00ba\u00b0])?(-[a-z]\b)?\s*(?:,\s*(?:\u00a7\s*(\d+)\s*[o\u00ba\u00b0]?|inciso\s+[ivxlc]+|[ivxlc]+\b)\s*)?,?\s*(?:da|do)\s")
+RE_ENUN = re.compile(r"\benunciados?\s*(?:da\s*)?(?:cgu\s*)?(?:n[o\u00ba\u00b0.]*\s*)?(\d+)\s*/\s*(\d{4})")
+
+
+def chave_norma(nome):
+    """Chave (LAI, DEC, …) a partir do nome da norma na 1ª linha do arquivo."""
+    for k, v in NORMAS.items():
+        if v["nome"] in (nome or ""):
+            return k
+    return None
+
+
+def art_rotulo(num, suf=""):
+    n = int(num)
+    return f"Art. {n}{'º' if n < 10 else ''}{(suf or '').upper()}"
+
+
+def art_base(artigo):
+    """'Art. 7º (parte 2)' -> 'Art. 7º'; 'Enunciado nº 12/2023 — Informação pessoal' -> 'Enunciado nº 12/2023'."""
+    a = re.sub(r" \(parte \d+\)$", "", artigo or "")
+    return a.split(" — ")[0].strip()
+
+
+def _norma_em(txt, para_tras=False):
+    """Norma citada num pedaço de texto normalizado: a primeira (ou a última, olhando para trás)."""
+    achadas = []
+    for k, rx in RE_NORMA:
+        for m in rx.finditer(txt):
+            achadas.append((m.start(), 0, k))
+    for m in RE_OUTRA.finditer(txt):
+        achadas.append((m.start(), 1, "OUTRA"))
+    if not achadas:
+        return None
+    achadas.sort(key=lambda x: (x[0], x[1]))
+    if para_tras:
+        achadas.reverse()
+    pos, _, k = achadas[0]
+    if k == "OUTRA":
+        # "Lei nº 12.527" começa com "Lei nº": se uma norma conhecida vem logo depois, é ela.
+        conhecida = [a for a in achadas if a[2] != "OUTRA" and 0 <= a[0] - pos <= 30]
+        if conhecida:
+            return conhecida[0][2]
+    return k
+
+
+def _colada(tras):
+    """Norma escrita logo antes do artigo ("Lei nº 12.527/2011, art. 22")."""
+    melhor, fim = None, -1
+    for k, rx in RE_NORMA:
+        for m in rx.finditer(tras):
+            if m.end() > fim and re.fullmatch(r"[^a-z]{0,14}", tras[m.end():]):
+                melhor, fim = k, m.end()
+    return melhor
+
+
+def citacoes(texto):
+    """Dispositivos citados num texto livre: [{norma, artigo, par}] (norma None = não identificada; OUTRA = fora da biblioteca)."""
+    t = _norm(texto)
+    out, vistos = [], set()
+    arts = list(RE_ART.finditer(t))
+    for i, m in enumerate(arts):
+        fim = arts[i + 1].start() if i + 1 < len(arts) else len(t)
+        frente = t[m.end(): min(m.end() + 160, fim)]
+        ini = arts[i - 1].end() if i else 0
+        tras = t[max(ini, m.start() - 60): m.start()]
+        k = _colada(tras) or _norma_em(frente) or _norma_em(tras, True)
+        nums = RE_NUM.findall(m.group(1))
+        pm = RE_PAR.match(frente) if len(nums) == 1 else None
+        achados = [(k, num, suf, pm.group(1) if pm and pm.group(1) else None) for num, suf in nums]
+        if len(nums) == 1 and re.match(r"art(?:igo)?s", m.group(0)):
+            for cm in RE_CONT.finditer(frente):
+                k2 = _norma_em(frente[cm.end(): cm.end() + 80])
+                if k2:
+                    achados.append((k2, cm.group(1), cm.group(2) or "", cm.group(3)))
+        for kk, num, suf, par in achados:
+            c = (kk, art_rotulo(num, suf))
+            if c not in vistos:
+                vistos.add(c)
+                out.append({"norma": kk, "artigo": c[1], "par": par})
+    for m in RE_ENUN.finditer(t):
+        c = ("ENUN", f"Enunciado nº {int(m.group(1))}/{m.group(2)}")
+        if c not in vistos:
+            vistos.add(c)
+            out.append({"norma": "ENUN", "artigo": c[1], "par": None})
+    return out
+
+
+def nome_citacao(c):
+    if c["norma"] == "ENUN":
+        return c["artigo"] + " da CGU"
+    r = NORMAS.get(c["norma"], {}).get("rotulo") if c["norma"] else None
+    return c["artigo"].replace("Art.", "art.") + ((" do " if r.startswith(("Decreto", "ADCT")) else " da ") + r if r else "")
+
+
+# ---------- recursos ----------
+def recursos_de(p, rp):
+    """Recursos do pedido: FalaBR (todas as instâncias) ou, sem eles, os publicados na Busca LAI."""
+    rows = sorted(rp.get(p["id"], []), key=lambda r: r[4] or "")
+    if rows:
+        return [{"inst": r[1], "tipo": r[2], "decisao": r[3], "data": r[4]} for r in rows]
+    return [{"inst": r.get("inst"), "tipo": r.get("tipo"), "decisao": r.get("decisao"), "data": r.get("data")} for r in p.get("recursos") or []]
+
+
+def recursos_txt(rec):
+    if not rec:
+        return "nenhum registrado"
+    return f"{len(rec)} — " + "; ".join(
+        f"{r['inst']}{' (' + r['tipo'] + ')' if r.get('tipo') and r['tipo'] != '-' else ''}: {r['decisao']}{', em ' + dbr(r['data']) if r.get('data') else ''}"
+        for r in rec)
+
+
+def recursos_curto(rec):
+    return "; ".join(f"{r['inst']}: {r['decisao']}" for r in rec)
+
+
 # ---------- base ----------
 class Base:
-    """Índices do histórico (sem recursos) e da legislação, montados a partir de codigo/dados_v2.json."""
+    """Índices do histórico (com e sem recursos) e da legislação, montados a partir de codigo/dados_v2.json."""
 
     def __init__(self, dados_path=os.path.join(RAIZ, "codigo", "dados_v2.json"), pasta_leg=None):
         with open(dados_path, encoding="utf-8") as f:
             D = json.load(f)
-        com_recurso = {r[0] for lst in D.get("recursos", {}).values() for r in lst}
-        docs, self.excluidos = [], 0
+        self.rp = {}
+        for lst in D.get("recursos", {}).values():
+            for r in lst:
+                self.rp.setdefault(r[0], []).append(r)
+        docs, self.com_recurso = [], 0
         for a in map(str, D["anos"]):
             for p in D.get("pedidos", {}).get(a, []):
                 if not p.get("decisao") or p["decisao"] == "(sem decisão)" or len((p.get("resposta") or "").strip()) < 40:
                     continue
-                if p["id"] in com_recurso or p.get("recursos"):
-                    self.excluidos += 1
-                    continue
+                if p["id"] in self.rp or p.get("recursos"):
+                    self.com_recurso += 1
                 docs.append(p)
         self.n = len(docs)
         self.anos = D["anos"]
         self.ref = D["porAno"][str(D["anos"][-1])].get("ref")
         self.ih = Indice(docs, lambda p: f"{p.get('resumo', '')} {p.get('resumo', '')} {p.get('pedido', '')} {p.get('assunto', '')}")
         self.leg = legislacao(pasta_leg) if pasta_leg else legislacao()
-        self.il = Indice(self.leg, lambda l: f"{l['norma']} {l['artigo']} {l['texto']}")
+        self.por_art = {}
+        for i, l in enumerate(self.leg):
+            l["_i"] = i
+            self.por_art.setdefault((chave_norma(l["norma"]), art_base(l["artigo"])), []).append(l)
+        nucleo = [l for l in self.leg if chave_norma(l["norma"]) in TEMAS["nucleo"] and art_base(l["artigo"]) not in ("", "Quadro-resumo", "Observação")]
+        self.il = Indice(nucleo, lambda l: f"{l['norma']} {l['artigo']} {l['texto']}")
+
+    # --- legislação pertinente ---
+    def trechos(self, norma, artigo, contem=None, par=None):
+        partes = self.por_art.get((norma, artigo), [])
+        if contem:
+            partes = [l for l in partes if contem in l["texto"]] or partes[:1]
+        elif par:
+            partes = [l for l in partes if re.search(r"§\s*" + par + r"\b", l["texto"])][:1] or partes[:1]
+        else:
+            partes = partes[:1]
+        return partes
+
+    def temas(self, pedido):
+        t = palavras(pedido)
+        return [tm for tm in TEMAS["temas"] if any(" " + palavras(g).strip() in t for g in tm["gatilhos"])]
+
+    def escolher_leg(self, pedido, hist):
+        """[(trecho, [motivos])] na ordem: tema, citação em resposta parecida, busca textual no núcleo."""
+        motivos, grupos = {}, {"T": [], "P": [], "B": []}
+
+        def add(l, motivo, g):
+            if l["_i"] not in motivos:
+                motivos[l["_i"]] = [l, []]
+                grupos[g].append(l["_i"])
+            if motivo not in motivos[l["_i"]][1]:
+                motivos[l["_i"]][1].append(motivo)
+
+        for tm in self.temas(pedido):
+            for d in tm["dispositivos"]:
+                for l in self.trechos(d["norma"], d["artigo"], d.get("contem")):
+                    add(l, f"tema do pedido: {tm['nome']}", "T")
+        for r in hist[: LIM["histTop"]]:
+            for c in citacoes(corta(r["p"].get("resposta"), LIM["histRespTop"])):
+                if c["norma"] in NORMAS:
+                    for l in self.trechos(c["norma"], c["artigo"], par=c["par"]):
+                        add(l, f"citado na resposta anterior [{r['tag']}]", "P")
+        T, P = grupos["T"], grupos["P"]
+        ordem = (T[: LIM["legTema"]] + P[: LIM["legPrec"]] + T[LIM["legTema"]:])[: LIM["leg"]]
+        if not ordem:
+            # Sem tema reconhecido nem citação nos precedentes: completa com a busca textual, só no núcleo
+            # (LAI, Decreto 7.724, Enunciados) e só com trechos próximos do melhor resultado.
+            achados = self.il.buscar(pedido, LIM["legBusca"])
+            for l, s in achados:
+                if s >= 0.5 * achados[0][1] and l["_i"] not in motivos:
+                    add(l, "semelhança de palavras com o pedido (sem tema reconhecido)", "B")
+            ordem += [i for i in grupos["B"] if i not in ordem][: LIM["legBusca"]]
+        return [(motivos[i][0], motivos[i][1]) for i in ordem]
 
     def montar(self, pedido):
-        """Devolve (refs, mensagem). refs = [{tag, tipo:'H'|'L', p|l}] na ordem enviada."""
+        """Devolve (refs, mensagem). refs = [{tag, tipo:'H'|'L', p|l, rec|motivos}] na ordem enviada."""
         ano_atual = date.today().year
 
         def recencia(p):
@@ -123,15 +317,17 @@ class Base:
 
         cand = [(p, s * (1 + 0.2 * recencia(p))) for p, s in self.ih.buscar(pedido, LIM["hist"] * 2)]
         cand.sort(key=lambda x: -x[1])
-        hist = [{"tag": f"H{i + 1}", "tipo": "H", "p": p} for i, (p, _) in enumerate(cand[: LIM["hist"]])]
-        leg = [{"tag": f"L{i + 1}", "tipo": "L", "l": l} for i, (l, _) in enumerate(self.il.buscar(pedido, LIM["leg"]))]
+        hist = [{"tag": f"H{i + 1}", "tipo": "H", "p": p, "rec": recursos_de(p, self.rp)} for i, (p, _) in enumerate(cand[: LIM["hist"]])]
+        leg = [{"tag": f"L{i + 1}", "tipo": "L", "l": l, "motivos": m} for i, (l, m) in enumerate(self.escolher_leg(pedido, hist))]
         partes = [f"NOVO PEDIDO RECEBIDO:\n{pedido}\n"]
-        partes.append("TRECHOS DE LEGISLAÇÃO:" + ("" if leg else "\n(nenhum trecho de legislação disponível)"))
+        partes.append("TRECHOS DE LEGISLAÇÃO (use só os que se aplicam ao pedido):" + ("" if leg else "\n(nenhum trecho de legislação pertinente encontrado)"))
         for r in leg:
             l = r["l"]
-            partes.append(f"[{r['tag']}] {l['norma']}{' — ' + l['artigo'] if l['artigo'] else ''}\n{corta(l['texto'], LIM['legTexto'])}")
-        partes.append("\nRESPOSTAS ANTERIORES DA DATAPREV A PEDIDOS PARECIDOS (todas sem recurso):" + ("" if hist else "\n(nenhuma resposta anterior parecida)"))
-        for r in hist:
+            partes.append(f"[{r['tag']}] {l['norma']}{' — ' + l['artigo'] if l['artigo'] else ''}\n"
+                          f"Motivo da seleção: {'; '.join(r['motivos'])}\n{corta(l['texto'], LIM['legTexto'])}")
+        partes.append("\nRESPOSTAS ANTERIORES DA DATAPREV A PEDIDOS PARECIDOS (em ordem de semelhança; ter havido recurso não indica, por si só, "
+                      "que a resposta estava errada):" + ("" if hist else "\n(nenhuma resposta anterior parecida)"))
+        for i, r in enumerate(hist):
             p = r["p"]
             anx = [x[0] for x in p.get("anexos") or [] if re.search("resposta", x[2] if len(x) > 2 else "", re.I)]
             resumo = p.get("resumo") or ""
@@ -139,10 +335,37 @@ class Base:
                 f"[{r['tag']}] Protocolo {p['prot']}, pedido em {dbr(p.get('data'))}, respondido em {dbr(p.get('dataResp'))}, "
                 f"assunto: {p.get('assunto')}, decisão: {p.get('decisao')}\n"
                 f"Pedido: {corta((resumo + ' — ' if resumo and resumo != '-' else '') + (p.get('pedido') or ''), LIM['histPedido'])}\n"
-                f"Resposta ({len(p.get('resposta') or '')} caracteres): {corta(p.get('resposta'), LIM['histResp'])}\n"
-                f"Arquivos anexados à resposta: {', '.join(anx) if anx else 'nenhum'}")
+                f"Resposta ({len(p.get('resposta') or '')} caracteres): {corta(p.get('resposta'), LIM['histRespTop'] if i < LIM['histTop'] else LIM['histResp'])}\n"
+                f"Arquivos anexados à resposta: {', '.join(anx) if anx else 'nenhum'}\n"
+                f"Recursos: {recursos_txt(r['rec'])}")
         msg = "\n\n".join(partes)[: LIM["total"]]
         return hist + leg, msg
+
+    # --- conferência das citações legais ---
+    def conferir(self, texto, refs):
+        """Avisos sobre dispositivos citados na minuta/fundamentação que não vieram das fontes enviadas."""
+        enviados = set()
+        for r in refs:
+            if r["tipo"] == "L":
+                enviados.add((chave_norma(r["l"]["norma"]), art_base(r["l"]["artigo"])))
+            else:
+                enviados.update((c["norma"], c["artigo"]) for c in citacoes(r["p"].get("resposta") or ""))
+        avisos = []
+        for c in citacoes(texto):
+            nome = nome_citacao(c)
+            if c["norma"] in NORMAS and (c["norma"], c["artigo"]) in enviados:
+                continue
+            if c["norma"] is None:
+                avisos.append(f"{c['artigo'].replace('Art.', 'art.')}: a norma não foi identificada — indique a norma ou retire a citação.")
+            elif c["norma"] == "OUTRA":
+                avisos.append(f"{c['artigo'].replace('Art.', 'art.')} de norma que não está na biblioteca de legislação do app — confira o texto oficial ou retire.")
+            elif (c["norma"], c["artigo"]) in self.por_art:
+                avisos.append(f"{nome}: não estava entre as fontes enviadas à IA — confira o texto e a pertinência.")
+            else:
+                avisos.append(f"{nome}: não foi encontrado no texto da norma — provavelmente incorreto.")
+        if re.search(r"(?i)legisla[cç][aã]o (vigente|aplic[aá]vel|pertinente|em vigor)|normas? (vigentes|aplic[aá]veis)", texto):
+            avisos.append("há fundamento genérico (\"legislação vigente/aplicável\"): indique o dispositivo ou retire.")
+        return avisos
 
 
 # ---------- IA ----------
@@ -155,11 +378,12 @@ class ErroIA(Exception):
     pass
 
 
-def chamar(msg, chave, sessao=requests):
+def _post(mensagens, chave, sessao=requests):
+    """Chama a IA; devolve (texto, motivo_do_fim)."""
     try:
         r = sessao.post(URL, timeout=TIMEOUT, headers={"Content-Type": "application/json", "Authorization": "Bearer " + chave},
                         json={"model": MODELO, "max_tokens": MAX_TOKENS, "temperature": 0.2,
-                              "messages": [{"role": "system", "content": prompt()}, {"role": "user", "content": msg}]})
+                              "messages": [{"role": "system", "content": prompt()}] + mensagens})
     except requests.Timeout:
         raise ErroIA("A IA demorou demais para responder. Tente de novo.")
     except requests.RequestException:
@@ -175,29 +399,135 @@ def chamar(msg, chave, sessao=requests):
             det = ""
         raise ErroIA(f"O serviço de IA respondeu com erro {r.status_code}{': ' + str(det)[:200] if det else ''}.")
     try:
-        txt = r.json()["choices"][0]["message"]["content"] or ""
-    except (ValueError, KeyError, IndexError):
+        esc = r.json()["choices"][0]
+        txt = esc["message"].get("content") or ""
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
         raise ErroIA("A IA respondeu num formato inesperado.")
-    txt = re.sub(r"(?is)<think>.*?</think>", "", txt).strip()
+    if isinstance(txt, list):
+        txt = "".join(x.get("text", "") for x in txt if isinstance(x, dict))
+    txt = re.sub(r"(?is)<think>.*?</think>", "", str(txt)).strip()
+    return txt, esc.get("finish_reason")
+
+
+def chamar(msg, chave, sessao=requests):
+    txt, _ = _post([{"role": "user", "content": msg}], chave, sessao)
     if not txt:
         raise ErroIA("A IA não devolveu texto. Tente de novo.")
     return txt
 
 
+def gerar(msg, refs, chave, sessao=requests):
+    """Chama a IA, separa as partes e confere a minuta; se ela vier vazia, genérica ou só com referências,
+    pede uma nova versão uma única vez. Devolve {texto, resposta, fundamentacao, notas, problemas, tentativas}."""
+    msgs = [{"role": "user", "content": msg}]
+    for tentativa in (1, 2):
+        txt, fim = _post(msgs, chave, sessao)
+        partes = separar(txt)
+        probs = problemas(partes, refs, fim)
+        if not probs or tentativa == 2:
+            if not txt:
+                raise ErroIA("A IA não devolveu texto. Tente de novo.")
+            partes.pop("bruta", None)
+            return {"texto": txt, **partes, "problemas": probs, "tentativas": tentativa}
+        msgs += [{"role": "assistant", "content": txt or "(vazio)"}, {"role": "user", "content": pedido_correcao(probs)}]
+
+
 # ---------- saída ----------
+TITULOS = [
+    ("resposta", r"RESPOSTA AO CIDAD[ÃA]O|MINUTA(?: DE RESPOSTA)?|SUGEST[ÃA]O DE RESPOSTA"),
+    ("fundamentacao", r"FUNDAMENTA[ÇC][ÃA]O(?: E FONTES)?(?: \(?USO INTERNO\)?)?|FONTES (?:UTILIZADAS|CONSULTADAS|USADAS)"),
+    ("notas", r"NOTAS PARA O RESPONDENTE|OBSERVA[ÇC][ÕO]ES INTERNAS"),
+    ("refs", r"REFER[ÊE]NCIAS(?: USADAS| UTILIZADAS)?"),
+]
+RE_TIT = re.compile(r"(?im)^[ \t>#*_-]*(" + "|".join(f"(?P<{k}>{v})" for k, v in TITULOS) + r")[ \t*_]*(?::[ \t*_]*|$)")
+RE_TAG = re.compile(r"\[((?:H|L)\d+(?:\s*[,;]\s*(?:H|L)?\d+)*)\]")
+
+
+def etiquetas(texto):
+    """'[H1, L2]' e '[H1; H2]' viram '[H1][L2]', para destacar e contar cada etiqueta."""
+    def um(m):
+        tags, letra = [], "H"
+        for t in re.split(r"\s*[,;]\s*", m.group(1)):
+            letra = t[0] if t[0] in "HL" else letra
+            tags.append(f"[{letra}{t.lstrip('HL')}]")
+        return "".join(tags)
+    return RE_TAG.sub(um, texto or "")
+
+
+def sem_markdown(s):
+    s = re.sub(r"\*\*|__", "", s or "")
+    s = re.sub(r"(?m)^[ \t]*#{1,6}[ \t]+", "", s)
+    return s.strip()
+
+
+def sem_etiquetas(s):
+    s = re.sub(r"[ \t]*\[(?:H|L)\d+\]", "", s)
+    return re.sub(r"[ \t]+([.,;:])", r"\1", s).strip()
+
+
+def sem_refs_usadas(s):
+    return re.sub(r"(?i)\n*\s*Refer[êe]ncias usadas:[^\n]*\s*$", "", s)
+
+
 def separar(texto):
-    """Separa a resposta ao cidadão, as notas para o respondente e descarta a linha 'Referências usadas:'."""
-    resto = re.sub(r"(?is)\n*\s*Refer[êe]ncias usadas:[^\n]*\s*$", "", texto).strip()
-    notas = ""
-    m = re.search(r"(?i)\n\s*NOTAS PARA O RESPONDENTE:?\s*\n?", resto)
-    if m:
-        notas, resto = resto[m.end():].strip(), resto[: m.start()].strip()
-    return resto, notas
+    """Separa resposta ao cidadão (sem etiquetas), fundamentação e notas; descarta 'Referências usadas:'.
+    'bruta' = resposta ainda com etiquetas, só para a conferência."""
+    t = etiquetas(texto).replace("\r\n", "\n")
+    marcas = [(m.start(), m.end(), next(k for k, _ in TITULOS if m.group(k))) for m in RE_TIT.finditer(t)]
+    sec = {"resposta": "", "fundamentacao": "", "notas": "", "refs": ""}
+    if not marcas:
+        sec["resposta"] = t
+    else:
+        if marcas[0][0] > 0 and t[: marcas[0][0]].strip() and marcas[0][2] != "resposta":
+            sec["resposta"] = t[: marcas[0][0]]
+        for i, (ini, fim, k) in enumerate(marcas):
+            corpo = t[fim: marcas[i + 1][0] if i + 1 < len(marcas) else len(t)]
+            sec[k] = (sec[k] + "\n" + corpo) if sec[k] else corpo
+    bruta = sem_markdown(sem_refs_usadas(sec["resposta"]))
+    return {"resposta": sem_etiquetas(bruta), "fundamentacao": sem_markdown(sec["fundamentacao"]),
+            "notas": sem_markdown(sem_refs_usadas(sec["notas"])), "bruta": bruta}
+
+
+def letras(s):
+    return len(re.sub(r"[^A-Za-zÀ-ÿ]", "", s or ""))
+
+
+RE_COMPLETAR = re.compile(r"\[COMPLETAR[^\]]*\]", re.I)
+RE_MODELO = re.compile(r"(?i)\[(?:sauda[cç][aã]o|corpo|texto da resposta|inserir|nome do|assinatura\]|resposta\])|^\s*(?:sauda[cç][aã]o|corpo da resposta|encerramento|assinatura)\s*:", re.M)
+RE_REMETE = re.compile(r"(?i)(?:conforme|vide|ver|consulte|mesma) (?:a )?(?:resposta|respondido|informado) (?:ao|no|do|dada ao) (?:pedido|protocolo|nup)")
+
+
+def problemas(partes, refs, fim=None):
+    """Motivos para não aceitar a minuta (lista vazia = ok)."""
+    r, bruta, out = partes["resposta"], partes.get("bruta", partes["resposta"]), []
+    if fim == "length" and not partes["notas"]:
+        out.append("a saída foi interrompida por limite de tamanho; seja mais conciso")
+    insuf = re.search(r"(?i)base\s*:\s*insuficiente", partes["notas"] or "")
+    corpo = RE_COMPLETAR.sub("", r)
+    if letras(r) < 80 or letras(corpo) < 40:
+        out.append("a resposta ao cidadão veio vazia ou curta demais")
+    elif not insuf and letras(corpo) < 0.4 * letras(r):
+        out.append("a resposta ao cidadão é quase só marcadores [COMPLETAR], sem o conteúdo que as fontes permitem dar")
+    if RE_MODELO.search(r):
+        out.append("veio um modelo ou roteiro genérico em vez de uma minuta redigida")
+    prots = [x["p"]["prot"] for x in refs if x["tipo"] == "H" and x["p"].get("prot")]
+    if any(p and p in re.sub(r"\D", "", r) for p in prots) or RE_REMETE.search(r):
+        out.append("a resposta ao cidadão remete a protocolos ou respostas de outros pedidos em vez de dar a informação")
+    if len(re.findall(r"(?m)^\s*(?:[-•*]\s*)?(?:\[(?:H|L)\d+\]|Resposta anterior|Protocolo\s+\d)", bruta)) >= 2:
+        out.append("a resposta ao cidadão lista referências em vez de responder")
+    return out
+
+
+def pedido_correcao(probs):
+    return ("A saída anterior não pode ser usada como minuta porque " + "; ".join(probs) + ". Reescreva a saída completa no formato pedido "
+            "(RESPOSTA AO CIDADÃO: / FUNDAMENTAÇÃO (uso interno): / NOTAS PARA O RESPONDENTE:), com uma minuta que responda ao pedido usando "
+            "o conteúdo das fontes. Continue sem inventar: onde faltar dado, use [COMPLETAR: …]; se as fontes forem insuficientes, diga "
+            "\"Base: insuficiente\" nas notas.")
 
 
 def citadas(texto, refs):
     tags = {r["tag"] for r in refs}
-    vistas = [t[1:-1] for t in re.findall(r"\[(?:H|L)\d+\]", texto)]
+    vistas = [t[1:-1] for t in re.findall(r"\[(?:H|L)\d+\]", etiquetas(texto))]
     return {t for t in vistas if t in tags}, sorted({t for t in vistas if t not in tags})
 
 
@@ -209,7 +539,9 @@ def resumo_util(p):
 def rotulo(r):
     if r["tipo"] == "H":
         p = r["p"]
-        return f"Resposta anterior — protocolo {p['prot']}, {dbr(p.get('data'))}, {p.get('assunto')}, {p.get('decisao')}: {corta(resumo_util(p), 120)}"
+        rec = r.get("rec") or []
+        return (f"Resposta anterior — protocolo {p['prot']}, {dbr(p.get('data'))}, {p.get('assunto')}, {p.get('decisao')}: {corta(resumo_util(p), 120)}"
+                + (f" · teve recurso ({recursos_curto(rec)})" if rec else ""))
     l = r["l"]
     return f"{l['norma']}{' — ' + l['artigo'] if l['artigo'] else ''}"
 
@@ -223,15 +555,17 @@ def refs_texto(refs, cit):
     return [f"[{r['tag']}] {rotulo(r)}" + (f" — {link(r)}" if link(r) else "") for r in lista]
 
 
-def texto_completo(resposta, notas, refs, cit):
-    t = f"SUGESTÃO DE RESPOSTA (rascunho gerado com IA)\n\n{resposta}\n\n"
+def texto_completo(resposta, notas, refs, cit, fundamentacao=""):
+    t = f"SUGESTÃO DE RESPOSTA AO CIDADÃO (rascunho gerado com IA)\n\n{resposta}\n\n"
+    if fundamentacao:
+        t += f"FUNDAMENTAÇÃO E FONTES USADAS (uso interno, não enviar ao cidadão):\n{fundamentacao}\n\n"
     if notas:
         t += f"NOTAS PARA O RESPONDENTE (não enviar ao cidadão):\n{notas}\n\n"
     return t + "Referências:\n" + "\n".join(refs_texto(refs, cit)) + f"\n\nAviso: {AVISO}"
 
 
-def docx(pedido, resposta, notas, refs, cit):
-    """Gera o .docx (bytes) com aviso, pedido, sugestão, notas e referências."""
+def docx(pedido, resposta, notas, refs, cit, fundamentacao=""):
+    """Gera o .docx (bytes) com aviso, pedido, sugestão, fundamentação, notas e referências."""
     from docx import Document
     from docx.shared import Pt, RGBColor
 
@@ -250,9 +584,13 @@ def docx(pedido, resposta, notas, refs, cit):
     par("Pedido recebido", b=True, sz=12)
     for l in pedido.splitlines():
         par(l, sz=10, cor="444444")
-    par("Sugestão de resposta", b=True, sz=12)
+    par("Sugestão de resposta ao cidadão", b=True, sz=12)
     for l in resposta.splitlines():
         par(l)
+    if fundamentacao:
+        par("Fundamentação e fontes usadas (uso interno, não enviar ao cidadão)", b=True, sz=12)
+        for l in fundamentacao.splitlines():
+            par(l, sz=10, cor="444444")
     if notas:
         par("Notas para o respondente (não enviar ao cidadão)", b=True, sz=12)
         for l in notas.splitlines():

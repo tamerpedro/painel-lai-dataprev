@@ -1,6 +1,6 @@
 """Monta o painel V2 (um único HTML) a partir de codigo/dados_v2.json.
 
-Inclui o assistente de IA (ia_respostas.js + prompt_ia.md) e a legislação de legislacao/*.md|*.txt (raiz do repositório),
+Inclui o assistente de IA (ia_respostas.js + prompt_ia.md + temas_legislacao.json) e a legislação de legislacao/*.md|*.txt (raiz do repositório),
 dividida por artigo. Nenhuma chave de IA entra no HTML: o usuário a informa no navegador.
 
 Uso: python codigo/gerar_painel_v2.py [--saida painel_lai_dataprev_v2.html]
@@ -27,6 +27,9 @@ def main():
     leg = legislacao()
     js = ler("atualizador_v2.js")
     ia = ler("ia_respostas.js").replace("/*__PROMPT__*/''", json.dumps(ler("prompt_ia.md").strip(), ensure_ascii=False), 1)
+    vazio = "/*__TEMAS__*/{normas: {}, temas: [], nucleo: [], outraNorma: '$^'}"
+    assert ia.count(vazio) == 1, "marca /*__TEMAS__*/ não encontrada em ia_respostas.js"
+    ia = ia.replace(vazio, json.dumps(json.loads(ler("temas_legislacao.json")), ensure_ascii=False, separators=(",", ":")), 1)
     for nome, codigo in (("atualizador_v2.js", js), ("ia_respostas.js", ia)):
         if "</script" in codigo.lower():
             raise SystemExit(f"{nome} não pode conter </script>")

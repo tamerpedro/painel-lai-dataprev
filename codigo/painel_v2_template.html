@@ -155,6 +155,7 @@
   .ia-texto a.cit { font-size: 12px; font-weight: 600; text-decoration: none; background: var(--hover); border-radius: 4px; padding: 0 4px; }
   .ia-notas-box { border-left: 3px solid var(--warn, #f1c40f); padding: 4px 0 4px 12px; }
   .ia-notas-box[hidden] { display: none; }
+  #ia-fund-box { border-left-color: var(--accent); }
   .ia-notas-box h3 .muted { text-transform: none; font-weight: 400; letter-spacing: 0; }
   .ia-notas { font-size: 13.5px; }
   .ia-refs { margin: 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
@@ -244,7 +245,7 @@
   <div class="so-respostas">
   <h2 class="secao">Sugestão de resposta com IA</h2>
   <section class="card ia" id="ia">
-    <p class="muted" style="margin:0">Cole um novo pedido de acesso à informação. A IA consulta a legislação e as respostas anteriores da Dataprev que <b>não geraram recurso</b>, e sugere uma resposta citando as referências usadas. <span id="ia-base"></span></p>
+    <p class="muted" style="margin:0">Cole um novo pedido de acesso à informação. A IA consulta a legislação pertinente e as respostas anteriores da Dataprev (inclusive as que tiveram recurso, com essa informação indicada) e redige uma minuta de resposta, separada da fundamentação e das notas internas. <span id="ia-base"></span></p>
     <textarea id="ia-pedido" rows="7" maxlength="4000" placeholder="Cole aqui o texto do pedido recebido…"></textarea>
     <label class="ciente"><input type="checkbox" id="ia-ciente"><span><b>A IA pode cometer erros.</b> Estou ciente de que sou responsável por revisar a sugestão e pela versão final da resposta enviada ao cidadão.</span></label>
     <div class="lin">
@@ -254,8 +255,12 @@
       <span class="cont" id="ia-cont">0 / 4.000</span>
     </div>
     <div class="ia-saida" id="ia-saida" hidden>
-      <h3>Sugestão de resposta (rascunho)</h3>
+      <h3>Sugestão de resposta ao cidadão (rascunho)</h3>
       <div class="ia-texto" id="ia-texto"></div>
+      <div class="ia-notas-box" id="ia-fund-box" hidden>
+        <h3>Fundamentação e fontes usadas <span class="muted">(uso interno, não vai para o cidadão)</span></h3>
+        <div class="ia-texto ia-notas" id="ia-fund"></div>
+      </div>
       <div class="ia-notas-box" id="ia-notas-box" hidden>
         <h3>Notas para o respondente <span class="muted">(não vão para o cidadão)</span></h3>
         <div class="ia-texto ia-notas" id="ia-notas"></div>

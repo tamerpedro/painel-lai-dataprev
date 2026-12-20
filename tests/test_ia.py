@@ -1,0 +1,269 @@
+"""Testes do assistente de IA (lai/ia.py), sem chamar o serviço de IA de verdade.
+
+Rodar na raiz do repositório:  python -m unittest discover -s tests -v
+Usa os dados versionados (codigo/v2_anos/*.json) e a legislação de legislacao/; gera codigo/dados_v2.json se faltar.
+"""
+import json, os, re, sys, unittest
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, RAIZ)
+
+from lai import ia  # noqa: E402
+
+if not os.path.exists(os.path.join(RAIZ, "codigo", "dados_v2.json")):
+    from lai.preparar import juntar_v2
+    juntar_v2()
+
+BASE = ia.Base()
+
+BOA = """RESPOSTA AO CIDADÃO:
+Senhor(a) cidadã(o),
+
+Em atenção ao seu pedido, informamos que o Plano de Cargos e Salários da Dataprev, com as tabelas salariais vigentes, está publicado na página de transparência da empresa [H2]. A remuneração individualizada dos empregados é divulgada nos termos do art. 7º, § 3º, VI, do Decreto nº 7.724/2012 [L1]: [COMPLETAR: endereço da página].
+
+Atenciosamente,
+DIAI - Divisão de Análise de Informações de Pessoas
+Dataprev
+
+FUNDAMENTAÇÃO (uso interno):
+- [H2] mesma pergunta; aproveitado o local de publicação do plano.
+- [L1] Decreto nº 7.724/2012, art. 7º, § 3º, VI — divulgação de remuneração.
+
+NOTAS PARA O RESPONDENTE:
+- Base: suficiente — [H2] respondeu à mesma pergunta.
+- Confirmar o endereço atual da página.
+"""
+MODELO = """RESPOSTA AO CIDADÃO:
+[Saudação]
+Corpo da resposta: informar o que foi pedido conforme as referências.
+[Assinatura]
+
+NOTAS PARA O RESPONDENTE:
+- Base: parcial.
+"""
+SO_REFS = """RESPOSTA AO CIDADÃO:
+Senhor(a) cidadã(o), seguem as respostas anteriores que tratam do assunto:
+- [H1] Protocolo {p1}, resposta sobre o tema.
+- [H2] Protocolo {p2}, resposta sobre o tema.
+Atenciosamente, Dataprev
+
+NOTAS PARA O RESPONDENTE:
+- Base: parcial.
+"""
+
+
+class Sessao:
+    """Imita requests: devolve as saídas da lista, uma por chamada, e guarda o que foi enviado."""
+
+    def __init__(self, *saidas, fim="stop"):
+        self.saidas, self.fim, self.enviados = list(saidas), fim, []
+
+    def post(self, url, timeout, headers, json):
+        assert url == ia.URL and json["model"] == ia.MODELO
+        self.enviados.append(json)
+        txt = self.saidas.pop(0)
+        sessao = self
+
+        class R:
+            ok, status_code = True, 200
+
+            def json(self_):
+                return {"choices": [{"message": {"content": txt}, "finish_reason": sessao.fim}]}
+        return R()
+
+
+class TestRecursos(unittest.TestCase):
+    """Etapa 3: respostas com recurso entram na base, com a informação do recurso preservada."""
+
+    def test_base_inclui_respostas_com_recurso(self):
+        self.assertGreater(BASE.com_recurso, 0)
+        ids = {p["id"] for p in BASE.ih.docs}
+        com = [i for i in BASE.rp if i in ids]
+        self.assertTrue(com, "nenhum pedido com recurso entrou na base")
+
+    def test_recurso_vai_na_mensagem_e_no_rotulo(self):
+        p = next(p for p in BASE.ih.docs if p["id"] in BASE.rp)
+        refs, msg = BASE.montar((p.get("resumo") or "") + " " + (p.get("pedido") or ""))
+        h = next((r for r in refs if r["tipo"] == "H" and r["p"]["id"] == p["id"]), None)
+        self.assertIsNotNone(h, "o próprio pedido com recurso deveria ser o mais parecido")
+        self.assertTrue(h["rec"])
+        self.assertIn("teve recurso", ia.rotulo(h))
+        self.assertIn(ia.URL_BUSCA.format(p["id"]), ia.refs_texto(refs, {h["tag"]})[0])
+        self.assertRegex(msg, r"Recursos: \d+ — ")
+        self.assertIn("não indica, por si só, que a resposta estava errada", msg)
+
+    def test_sem_recurso_registrado(self):
+        refs, msg = BASE.montar("Solicito o relatório anual de gestão da Dataprev")
+        self.assertIn("Recursos: nenhum registrado", msg)
+
+
+class TestLegislacao(unittest.TestCase):
+    """Etapa 2: só dispositivos pertinentes, com o motivo da seleção."""
+
+    def legs(self, pedido):
+        refs, msg = BASE.montar(pedido)
+        return [(ia.chave_norma(r["l"]["norma"]), ia.art_base(r["l"]["artigo"]), r["motivos"]) for r in refs if r["tipo"] == "L"], msg
+
+    def assertTem(self, legs, norma, artigo):
+        self.assertIn((norma, artigo), [(n, a) for n, a, _ in legs])
+
+    def test_temas(self):
+        casos = [
+            ("Solicito meus dados pessoais armazenados no CNIS e quem os acessou.", [("LAI", "Art. 31"), ("DEC", "Art. 60"), ("ENUN", "Enunciado nº 12/2023")]),
+            ("Solicito todos os e-mails trocados pela diretoria nos últimos 10 anos.", [("DEC", "Art. 13"), ("ENUN", "Enunciado nº 11/2023")]),
+            ("Solicito o código-fonte do sistema e a política de preços praticada.", [("LAI", "Art. 22"), ("DEC", "Art. 6º")]),
+            ("Quantos aprovados no concurso foram convocados?", [("ENUN", "Enunciado nº 8/2023")]),
+            ("Há processo disciplinar ou sindicância contra o gerente?", [("DEC", "Art. 20"), ("ENUN", "Enunciado nº 14/2016")]),
+            ("Solicito cópia do contrato com o INSS e os valores pagos.", [("ENUN", "Enunciado nº 5/2023"), ("EST", "Art. 88")]),
+            ("Solicito a relação de salários dos empregados.", [("DEC", "Art. 7º")]),
+            ("Por que meu benefício foi bloqueado e quando sai minha aposentadoria?", [("LAI", "Art. 11")]),
+        ]
+        for pedido, esperados in casos:
+            with self.subTest(pedido=pedido):
+                legs, msg = self.legs(pedido)
+                for n, a in esperados:
+                    self.assertTem(legs, n, a)
+                self.assertLessEqual(len(legs), ia.LIM["leg"])
+                self.assertIn("Motivo da seleção:", msg)
+
+    def test_sem_ruido_de_normas_alheias(self):
+        """Antes: salários → CF arts. 239/240; contrato → Lei 6.404. Agora só entra o que tem tema ou precedente."""
+        for pedido in ("Solicito a relação de salários de todos os empregados da Dataprev, com nome e cargo.",
+                       "Gostaria de cópia do contrato firmado entre a Dataprev e o INSS, com valores.",
+                       "Solicito todos os e-mails trocados pela diretoria nos últimos 10 anos."):
+            with self.subTest(pedido=pedido):
+                legs, _ = self.legs(pedido)
+                for n, a, motivos in legs:
+                    if n in ("CF", "SA", "ADCT"):
+                        self.assertTrue(any(m.startswith("citado na resposta anterior") for m in motivos), (n, a, motivos))
+
+    def test_remuneracao_pega_a_parte_certa_do_artigo(self):
+        refs, _ = BASE.montar("Solicito a remuneração dos empregados")
+        l = next(r["l"] for r in refs if r["tipo"] == "L" and ia.art_base(r["l"]["artigo"]) == "Art. 7º")
+        self.assertIn("remuneração e subsídio", l["texto"])
+
+    def test_citacoes(self):
+        c = lambda t: [(x["norma"], x["artigo"]) for x in ia.citacoes(t)]
+        self.assertEqual(c("nos termos do art. 13, inciso III, do Decreto nº 7.724/2012"), [("DEC", "Art. 13")])
+        self.assertEqual(c("arts. 3º e 31 da Lei nº 12.527/2011"), [("LAI", "Art. 3º"), ("LAI", "Art. 31")])
+        self.assertEqual(c("Decreto nº 7.724/2012, art. 13, III"), [("DEC", "Art. 13")])
+        self.assertEqual(c("art. 7º, § 3º, da Lei 12.527, regulamentado pelo art. 20 do Decreto 7.724"), [("LAI", "Art. 7º"), ("DEC", "Art. 20")])
+        self.assertEqual(c("art. 116 da Lei nº 8.112/1990"), [("OUTRA", "Art. 116")])
+        self.assertEqual(c("Enunciado CGU nº 11/2023"), [("ENUN", "Enunciado nº 11/2023")])
+        self.assertEqual(c("arts.173 da Constituição Federal"), [("CF", "Art. 173")])
+        # casos reais de respostas da Dataprev
+        self.assertEqual(c("previsto nos arts.173 da Constituição Federal de 1988, 155 da Lei 6.404/76 e 86, § 4º da Lei das Estatais (13.303/16)."),
+                         [("CF", "Art. 173"), ("SA", "Art. 155"), ("EST", "Art. 86")])
+        self.assertEqual(c("como previsto na Lei nº 12.527/2011, art. 22, e no Decreto nº 7.724/2012, art. 6º, em que"),
+                         [("LAI", "Art. 22"), ("DEC", "Art. 6º")])
+
+    def test_conferir_citacoes_legais(self):
+        refs, _ = BASE.montar("Solicito todos os e-mails trocados pela diretoria nos últimos 10 anos.")
+        self.assertEqual(BASE.conferir("com base no art. 13, inciso II, do Decreto nº 7.724/2012", refs), [])
+        av = BASE.conferir("conforme o art. 99 da Lei nº 12.527/2011, o art. 116 da Lei nº 8.112/1990 e a legislação vigente", refs)
+        self.assertEqual(len(av), 3, av)
+        self.assertIn("não foi encontrado no texto da norma", av[0])
+        self.assertIn("não está na biblioteca", av[1])
+        self.assertIn("fundamento genérico", av[2])
+        av = BASE.conferir("nos termos do art. 31 da Lei nº 12.527/2011", refs)
+        self.assertIn("não estava entre as fontes enviadas", av[0])
+
+
+class TestMinuta(unittest.TestCase):
+    """Etapa 1: minuta efetiva, separada da fundamentação e das notas; nova tentativa se vier vazia ou genérica."""
+
+    def setUp(self):
+        self.refs, self.msg = BASE.montar("Solicito o plano de cargos e salários da Dataprev e a tabela salarial")
+
+    def test_separar(self):
+        p = ia.separar(BOA)
+        self.assertTrue(p["resposta"].startswith("Senhor(a) cidadã(o)"))
+        self.assertNotRegex(p["resposta"], r"\[(H|L)\d+\]")
+        self.assertNotIn("NOTAS", p["resposta"])
+        self.assertIn("[H2]", p["fundamentacao"])
+        self.assertTrue(p["notas"].startswith("- Base: suficiente"))
+        self.assertEqual(ia.problemas(p, self.refs), [])
+
+    def test_separar_formato_antigo_e_markdown(self):
+        p = ia.separar("Senhor cidadão,\n\nSeguem, em anexo, as informações solicitadas sobre o quadro de empregados [H1].\n\n"
+                       "Atenciosamente,\nDIAI\nDataprev\n\n**NOTAS PARA O RESPONDENTE:**\n- anexar a planilha [H1]\n\nReferências usadas: H1")
+        self.assertIn("Seguem, em anexo", p["resposta"])
+        self.assertNotIn("[H1]", p["resposta"])
+        self.assertEqual(p["notas"], "- anexar a planilha [H1]")
+        self.assertEqual(ia.etiquetas("ver [H1, L2; H3]"), "ver [H1][L2][H3]")
+
+    def test_detecta_minutas_ruins(self):
+        prots = [r["p"]["prot"] for r in self.refs if r["tipo"] == "H"]
+        ruins = {
+            "vazia": "",
+            "modelo": MODELO,
+            "só referências": SO_REFS.format(p1=prots[0], p2=prots[1]),
+            "remete": "RESPOSTA AO CIDADÃO:\nSenhor(a) cidadã(o),\nA informação solicitada é a mesma que foi dada anteriormente, conforme resposta ao pedido "
+                      "registrado em outro protocolo, que pode ser consultada na Busca LAI.\nAtenciosamente,\nDataprev\n",
+            "só marcadores": "RESPOSTA AO CIDADÃO:\nPrezado,\n[COMPLETAR: resposta completa ao pedido, com todos os dados solicitados pelo cidadão e a explicação "
+                             "sobre a forma de entrega]\n[COMPLETAR: área responsável]\nDataprev\n\nNOTAS PARA O RESPONDENTE:\n- Base: parcial.",
+        }
+        for nome, txt in ruins.items():
+            with self.subTest(nome):
+                self.assertTrue(ia.problemas(ia.separar(txt), self.refs), nome)
+
+    def test_base_insuficiente_aceita_marcadores(self):
+        txt = ("RESPOSTA AO CIDADÃO:\nPrezado(a) senhor(a),\nEm atenção ao seu pedido, informamos que [COMPLETAR: dado solicitado, a levantar com a área "
+               "responsável pelo assunto, com o período pedido].\nAtenciosamente,\n[COMPLETAR: área]\nDataprev\n\n"
+               "NOTAS PARA O RESPONDENTE:\n- Base: insuficiente — nenhuma resposta anterior trata do tema.")
+        self.assertEqual(ia.problemas(ia.separar(txt), self.refs), [])
+
+    def test_gerar_aceita_boa_de_primeira(self):
+        s = Sessao(BOA)
+        g = ia.gerar(self.msg, self.refs, "chave-falsa", s)
+        self.assertEqual((g["tentativas"], g["problemas"]), (1, []))
+        self.assertEqual(len(s.enviados), 1)
+        self.assertEqual(s.enviados[0]["max_tokens"], ia.MAX_TOKENS)
+        self.assertIn("RESPOSTA AO CIDADÃO:", s.enviados[0]["messages"][0]["content"])
+
+    def test_gerar_pede_nova_versao_uma_vez(self):
+        s = Sessao(MODELO, BOA)
+        g = ia.gerar(self.msg, self.refs, "chave-falsa", s)
+        self.assertEqual((g["tentativas"], g["problemas"]), (2, []))
+        seg = s.enviados[1]["messages"]
+        self.assertEqual([m["role"] for m in seg], ["system", "user", "assistant", "user"])
+        self.assertIn("modelo ou roteiro genérico", seg[-1]["content"])
+        self.assertTrue(g["resposta"].startswith("Senhor(a) cidadã(o)"))
+
+    def test_gerar_avisa_se_continuar_ruim(self):
+        s = Sessao("", MODELO)
+        g = ia.gerar(self.msg, self.refs, "chave-falsa", s)
+        self.assertEqual(g["tentativas"], 2)
+        self.assertTrue(g["problemas"])
+        with self.assertRaises(ia.ErroIA):
+            ia.gerar(self.msg, self.refs, "chave-falsa", Sessao("", ""))
+
+    def test_saida_cortada(self):
+        corte = BOA.split("NOTAS")[0]
+        probs = ia.problemas(ia.separar(corte), self.refs, "length")
+        self.assertTrue(any("limite de tamanho" in p for p in probs))
+
+    def test_texto_copiado_e_word(self):
+        p = ia.separar(BOA)
+        cit, inv = ia.citadas(BOA, self.refs)
+        self.assertEqual(inv, [])
+        t = ia.texto_completo(p["resposta"], p["notas"], self.refs, cit, p["fundamentacao"])
+        self.assertLess(t.index("SUGESTÃO DE RESPOSTA AO CIDADÃO"), t.index("FUNDAMENTAÇÃO E FONTES USADAS"))
+        self.assertLess(t.index("FUNDAMENTAÇÃO E FONTES USADAS"), t.index("NOTAS PARA O RESPONDENTE"))
+        self.assertIn("Aviso: " + ia.AVISO, t)
+        self.assertIn("https://buscalai.cgu.gov.br/busca/", t)
+        d = ia.docx("pedido", p["resposta"], p["notas"], self.refs, cit, p["fundamentacao"])
+        self.assertEqual(d[:2], b"PK")
+
+
+class TestPrompt(unittest.TestCase):
+    def test_prompt_pede_as_tres_partes_e_proibe_invencao(self):
+        pr = ia.prompt()
+        for t in ("RESPOSTA AO CIDADÃO:", "FUNDAMENTAÇÃO (uso interno):", "NOTAS PARA O RESPONDENTE:", "NÃO INVENTE", "[COMPLETAR:",
+                  "Ter havido recurso NÃO significa"):
+            self.assertIn(t, pr)
+        self.assertNotIn("sem recurso", pr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,13 +1,13 @@
 # Painel LAI · Dataprev
 
 Painel dos pedidos de acesso à informação (Lei nº 12.527/2011) com dados abertos da CGU (FalaBR e Busca LAI),
-e assistente de IA que sugere respostas a partir do histórico da Dataprev **sem recursos** e da legislação.
+e assistente de IA que redige minutas de resposta a partir do histórico de respostas da Dataprev (inclusive as que tiveram recurso, com o recurso indicado) e da legislação pertinente.
 
 Elaborado por: pedro.tamer@dataprev.gov.br
 
 ## Páginas do app (Streamlit)
 
-1. **Pedidos e respostas (IA)**: cole um pedido novo e receba uma sugestão de resposta, com as referências usadas ([H#] respostas anteriores, [L#] legislação), notas para o respondente, cópia do texto e exportação para Word. O aviso "A IA pode cometer erros" é obrigatório.
+1. **Pedidos e respostas (IA)**: cole um pedido novo e receba uma minuta de resposta ao cidadão, separada da fundamentação (uso interno) e das notas para o respondente, com as referências usadas ([H#] respostas anteriores, com link para a Busca LAI e os recursos que tiveram; [L#] legislação, com o motivo da seleção), avisos sobre citações legais que não conferem com as fontes, cópia do texto e exportação para Word. O aviso "A IA pode cometer erros" é obrigatório.
 2. **FalaBR**: pedidos de todos os órgãos no ano corrente.
 3. **A Dataprev na LAI**: série histórica da Dataprev (2012 em diante), recursos e lista de pedidos e respostas.
 4. **Atualizar dados**: datas dos dados, botão "Atualizar agora" (dispara a rotina do GitHub; pede a senha) e o painel offline em arquivo único.
@@ -19,6 +19,8 @@ Elaborado por: pedro.tamer@dataprev.gov.br
 | `streamlit_app.py` | app Streamlit |
 | `lai/ia.py` | busca BM25, montagem da consulta, chamada ao Bedrock, Word |
 | `codigo/prompt_ia.md` | instruções da IA (as mesmas no app e no painel offline) |
+| `codigo/temas_legislacao.json` | mapa tema do pedido → dispositivos legais pertinentes (LAI, Decreto 7.724, Enunciados da CGU…) |
+| `tests/test_ia.py` | testes do assistente (sem chamar a IA): `python -m unittest discover -s tests` |
 | **`legislacao/`** | **textos das normas consultadas pela IA (ver o README da pasta)** |
 | `codigo/v2_anos/*.json`, `codigo/dados_ANO.json` | dados processados (atualizados pela rotina semanal) |
 | `codigo/*.py`, `codigo/*_template.html` | pipeline de dados e geradores dos painéis HTML |
