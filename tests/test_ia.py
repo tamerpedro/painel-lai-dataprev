@@ -321,6 +321,135 @@ class TestPedidosLongos(unittest.TestCase):
         self.assertEqual(g["faltando"], list(range(36, 41)))
 
 
+PEDIDO_92 = ("Prezados, com base na Lei de Acesso à Informação, solicito sobre a Dataprev:\n"
+             + "\n".join(f"{k}) Qual o número de empregados lotados na unidade {k} em dezembro?" for k in range(1, 93)))
+
+
+class SessaoBlocos:
+    """Imita requests para os blocos: responde às perguntas pedidas na mensagem (de forma segura entre threads)."""
+
+    def __init__(self, pular=(), falhar=()):
+        import threading
+        self.pular, self.falhar, self.enviados, self.trava = set(pular), set(falhar), [], threading.Lock()
+
+    def post(self, url, timeout, headers, json):
+        assert url == ia.URL and json["model"] == ia.MODELO
+        with self.trava:
+            self.enviados.append(json)
+        de, ate = map(int, re.search(r"responda SOMENTE às perguntas (\d+) a (\d+)", json["messages"][1]["content"]).groups())
+        if de in self.falhar:
+            class Erro:
+                ok, status_code = False, 500
+
+                def json(self_):
+                    return {"message": "falha simulada"}
+            return Erro()
+        nums = [k for k in range(de, ate + 1) if k not in self.pular]
+        txt = (minuta_numerada(nums).replace("- [H1] formato.", "- [H1] formato.\n- [L1] Lei nº 12.527/2011, art. 11.")
+               .replace("- Base: parcial.", f"- Base: parcial; conferir [H2] (bloco {de})."))
+
+        class R:
+            ok, status_code = True, 200
+
+            def json(self_):
+                return {"choices": [{"message": {"content": txt}, "finish_reason": "stop"}]}
+        return R()
+
+
+class TestBlocos(unittest.TestCase):
+    """Pedidos com muitas perguntas numeradas: divisão em blocos, uma chamada por bloco e consolidação."""
+
+    def test_dividir(self):
+        self.assertEqual(ia.dividir(minuta_numerada(range(1, 16))), [])  # menos de 16: um passo só
+        bs = ia.dividir(PEDIDO_LONGO)
+        self.assertEqual([(b["de"], b["ate"]) for b in bs], [(1, 10), (11, 20), (21, 30), (31, 40)])
+        abertura = PEDIDO_LONGO[: PEDIDO_LONGO.index("1)")].strip()
+        for b in bs:
+            self.assertTrue(b["texto"].startswith(abertura))  # a abertura vai em todos, como contexto
+            for k in range(b["de"], b["ate"] + 1):
+                self.assertRegex(b["texto"], rf"(?m)^\(?{k}\)")
+        # nenhuma pergunta perdida nem repetida: juntando as perguntas dos blocos, volta o pedido
+        so = lambda t: " ".join(t[len(abertura):].split())
+        self.assertEqual(" ".join(so(b["texto"]) for b in bs), so(PEDIDO_LONGO))
+        bs = ia.dividir(PEDIDO_92)
+        self.assertEqual(len(bs), 8)
+        self.assertEqual([b["ate"] for b in bs][-1], 92)
+        self.assertTrue(all(b["ate"] - b["de"] + 1 <= 12 for b in bs))
+
+    def test_mensagem_do_bloco(self):
+        bs = ia.dividir(PEDIDO_LONGO)
+        _, m1 = BASE.montar(PEDIDO_LONGO, bs[0])
+        _, m2 = BASE.montar(PEDIDO_LONGO, bs[1])
+        _, m4 = BASE.montar(PEDIDO_LONGO, bs[3])
+        self.assertIn("bloco 1 de 4: perguntas 1 a 10 de um pedido com 40", m1)
+        self.assertIn("responda SOMENTE às perguntas 11 a 20", m2)
+        self.assertIn("Comece com a saudação", m1)
+        self.assertIn("Não escreva saudação, introdução, encerramento nem assinatura", m2)
+        self.assertIn("termine com o encerramento e a assinatura", m4)
+        self.assertNotIn("21)", m2.split("TRECHOS DE LEGISLAÇÃO")[0])
+        self.assertNotIn("perguntas numeradas (1 a 40)", m2)
+
+    def test_sugerir_em_blocos(self):
+        s = SessaoBlocos()
+        vistos = []
+        g = BASE.sugerir(PEDIDO_LONGO, "chave-falsa", s, progresso=lambda f, t: vistos.append((f, t)))
+        self.assertEqual(len(s.enviados), 4)
+        self.assertEqual(vistos, [(1, 4), (2, 4), (3, 4), (4, 4)])
+        self.assertEqual((g["blocos"], g["faltando"]), (4, []))
+        # a sessão falsa põe saudação e assinatura em todo bloco: a junção avisa
+        self.assertEqual(g["problemas"], ["a minuta juntada tem mais de um encerramento ou assinatura; deixe só o do fim"])
+        nums = [int(x) for x in re.findall(r"(?m)^(\d+)\)", g["resposta"])]
+        self.assertEqual(nums, list(range(1, 41)))  # na ordem, sem repetir
+        # referências: lista única, sem repetição, e etiquetas renumeradas apontando para elas
+        chaves = [(r["tipo"], r["p"]["id"] if r["tipo"] == "H" else r["l"]["_i"]) for r in g["refs"]]
+        self.assertEqual(len(chaves), len(set(chaves)))
+        tags = {r["tag"] for r in g["refs"]}
+        self.assertTrue(set(re.findall(r"\[((?:H|L)\d+)\]", g["texto"])) <= tags)
+        self.assertEqual(len([l for l in g["fundamentacao"].splitlines() if "[L" in l]),
+                         len({l for l in g["fundamentacao"].splitlines() if "[L" in l}))  # sem linhas repetidas
+        self.assertIn("(perguntas 11–20)", g["notas"])
+        cit, inventadas = ia.citadas(g["texto"], g["refs"])
+        self.assertEqual(inventadas, [])
+
+    def test_etiquetas_do_bloco_apontam_para_a_mesma_fonte(self):
+        bs = ia.dividir(PEDIDO_LONGO)
+        res = []
+        for b in bs:
+            refs, _ = BASE.montar(PEDIDO_LONGO, b)
+            res.append({"bloco": b, "refs": refs, "resposta": minuta_numerada(range(b["de"], b["ate"] + 1)).split("\n\nFUNDAMENTAÇÃO")[0],
+                        "fundamentacao": "- [H2] fonte do bloco.", "notas": "", "problemas": [], "tentativas": 1})
+        g = ia.consolidar(res, 40)
+        por_tag = {r["tag"]: r for r in g["refs"]}
+        linhas = g["fundamentacao"].splitlines()
+        for r in res:
+            h2 = next(x for x in r["refs"] if x["tag"] == "H2")
+            nova = next(t for t, x in por_tag.items() if x["tipo"] == "H" and x["p"]["id"] == h2["p"]["id"])
+            self.assertIn(f"- [{nova}] fonte do bloco.", linhas)
+
+    def test_pergunta_pulada_e_bloco_com_erro(self):
+        g = BASE.sugerir(PEDIDO_LONGO, "chave-falsa", SessaoBlocos(pular={15}))
+        self.assertEqual(g["faltando"], [15])
+        self.assertFalse(any(p.startswith("faltou") or "faltou responder" in p for p in g["problemas"]))
+        g = BASE.sugerir(PEDIDO_LONGO, "chave-falsa", SessaoBlocos(falhar={21}))
+        self.assertIn("[COMPLETAR: respostas às perguntas 21 a 30]", g["resposta"])
+        self.assertIn("(perguntas 21–30) a IA não respondeu este bloco", g["notas"])
+        self.assertEqual(g["faltando"], list(range(21, 31)))
+        with self.assertRaises(ia.ErroIA):
+            BASE.sugerir(PEDIDO_LONGO, "chave-falsa", SessaoBlocos(falhar={1, 11, 21, 31}))
+
+    def test_92_perguntas(self):
+        s = SessaoBlocos()
+        g = BASE.sugerir(PEDIDO_92, "chave-falsa", s)
+        self.assertEqual((len(s.enviados), g["blocos"], g["faltando"]), (8, 8, []))
+        tam = [len(e["messages"][1]["content"]) for e in s.enviados]
+        self.assertTrue(all(t <= ia.LIM["total"] for t in tam))
+
+    def test_pedido_curto_um_passo(self):
+        pedido = "Solicito: 1) o contrato; 2) os aditivos; 3) as notas fiscais."
+        g = BASE.sugerir(pedido, "chave-falsa", Sessao(minuta_numerada(range(1, 4))))
+        self.assertEqual((g["blocos"], g["faltando"]), (0, []))
+
+
 class TestPrompt(unittest.TestCase):
     def test_prompt_pede_as_tres_partes_e_proibe_invencao(self):
         pr = ia.prompt()

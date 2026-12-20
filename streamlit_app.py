@@ -284,26 +284,37 @@ def gerador(b, chave, ativa):
             st.warning(f"Cole o texto do pedido (pelo menos {MIN_PEDIDO} caracteres) para gerar a sugestão.")
         else:
             st.session_state.usos = usos + [agora]
+            blocos = len(ia.dividir(pedido.strip()))
+            barra = st.progress(0, text=f"Pedido com muitas perguntas: gerando a minuta em {blocos} partes…") if blocos else None
+
+            def progresso(feitos, total):
+                barra.progress(feitos / total, text=f"Partes prontas: {feitos} de {total}…")
             with st.spinner("Buscando referências e gerando a sugestão… (pode levar até 1 minuto; pedidos longos, até 4)"):
                 try:
-                    refs, msg = b.montar(pedido.strip())
-                    g = ia.gerar(msg, refs, chave, pedido=pedido.strip())
+                    g = b.sugerir(pedido.strip(), chave, progresso=progresso)
                 except ia.ErroIA as e:
                     st.error(str(e))
                     return
+                finally:
+                    if barra:
+                        barra.empty()
+            refs = g["refs"]
             cit, inventadas = ia.citadas(g["texto"], refs)
             st.session_state.ult = {"pedido": pedido.strip(), "resposta": g["resposta"], "fundamentacao": g["fundamentacao"], "notas": g["notas"],
                                     "refs": refs, "cit": cit, "inventadas": inventadas, "problemas": g["problemas"], "faltando": g["faltando"],
-                                    "legal": b.conferir(g["resposta"] + "\n" + g["fundamentacao"], refs)}
+                                    "legal": b.conferir(g["resposta"] + "\n" + g["fundamentacao"], refs), "blocos": g["blocos"]}
 
     u = st.session_state.get("ult")
     if not u:
         return
     refs, cit = u["refs"], u["cit"]
     st.html(f'<div class="ia-tit">Sugestão de resposta ao cidadão (rascunho)</div><div class="rascunho">{com_citacoes(u["resposta"], refs)}</div>')
+    if u.get("blocos"):
+        st.info(f"Pedido com muitas perguntas: a minuta foi gerada em {u['blocos']} partes e juntada numa só. "
+                "Confira a transição entre os itens e se a introdução e o encerramento estão adequados.")
     if u.get("problemas"):
         st.warning("Atenção: " + "; ".join(u["problemas"]) + ". Revise ou gere de novo.")
-    elif u.get("faltando"):
+    if u.get("faltando") and not any(p.startswith("faltou responder") for p in u.get("problemas", [])):
         st.warning(f"Perguntas sem resposta numerada na minuta: {ia.faixas(u['faltando'])}.")
     if not cit:
         st.warning("A IA não indicou nenhuma referência válida. Revise com atenção redobrada.")
