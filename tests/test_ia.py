@@ -450,6 +450,73 @@ class TestBlocos(unittest.TestCase):
         self.assertEqual((g["blocos"], g["faltando"]), (0, []))
 
 
+PEDIDO_REAL_92 = open(os.path.join(RAIZ, "tests", "dados", "pedido_92.txt"), encoding="utf-8").read().strip()
+
+
+class TestAjustesBlocos(unittest.TestCase):
+    """Ajustes após o teste real com o pedido de 92 perguntas (seções, pedido subsidiário, junção, anexos)."""
+
+    def test_pedido_real(self):
+        self.assertEqual(ia.perguntas(PEDIDO_REAL_92), 92)
+        bs = ia.dividir(PEDIDO_REAL_92)
+        self.assertEqual([(b["de"], b["ate"]) for b in bs][-1], (85, 92))
+        self.assertEqual(len(bs), 8)
+
+    def test_secao_vai_com_o_bloco(self):
+        bs = {b["de"]: b["texto"] for b in ia.dividir(PEDIDO_REAL_92)}
+        self.assertIn("(seção do pedido: VII – Auditorias)\n49. Relatórios de qualidade.", bs[49])
+        self.assertIn("(seção do pedido: IX – Contratos)\n73.", bs[73])
+        # título colado no fim da pergunta anterior passa para a pergunta seguinte, sem repetir
+        self.assertIn("VI – Governança\n37. Estrutura", bs[37])
+        self.assertNotIn("(seção do pedido: VI", bs[37])
+        self.assertTrue(bs[1].rstrip().endswith("12. Manual do administrador."))
+
+    def test_pedido_subsidiario(self):
+        self.assertTrue(ia.fecho(PEDIDO_REAL_92))
+        self.assertFalse(ia.fecho(PEDIDO_LONGO))
+        self.assertFalse(ia.fecho("Solicito: 1) o contrato; 2) os aditivos; 3) as notas fiscais."))
+        bs = ia.dividir(PEDIDO_REAL_92)
+        _, ultimo = BASE.montar(PEDIDO_REAL_92, bs[-1])
+        _, primeiro = BASE.montar(PEDIDO_REAL_92, bs[0])
+        self.assertIn("depois da pergunta 92, o pedido continua com outros pedidos", ultimo)
+        self.assertIn("Pedido subsidiário", ultimo)
+        self.assertNotIn("depois da pergunta 92", primeiro)
+        curto = "Solicito: 1) o contrato; 2) os aditivos; 3) as notas. Caso haja sigilo, requer-se: 1. a versão tarjada; 2. o fundamento."
+        self.assertIn("depois da pergunta 3, o pedido continua", BASE.montar(curto)[1])
+
+    def test_juncao(self):
+        bs = ia.dividir(PEDIDO_REAL_92)[:3]
+        res = []
+        for i, b in enumerate(bs):
+            refs, _ = BASE.montar(PEDIDO_REAL_92, b)
+            fmt = "{k}) Item {k}.\n\n" if i % 2 == 0 else "{k}. Item {k}.\n"
+            res.append({"bloco": b, "refs": refs, "resposta": "".join(fmt.format(k=k) for k in range(b["de"], b["ate"] + 1)).strip(),
+                        "fundamentacao": "- [H1] pedido idêntico; formato com anexo.\n- [H1] mesma pergunta, outra redação.\n- [L1] lei.",
+                        "notas": f"- Base: {'parcial' if i == 0 else 'insuficiente'} — fontes sem o conteúdo.\n"
+                                 f"- Perguntas sem base: {b['de'] + 1} a {b['de'] + 2}, {b['ate']}.\n- Conferir com a área técnica.",
+                        "problemas": [], "tentativas": 1})
+        g = ia.consolidar(res, 36)
+        self.assertEqual(re.findall(r"(?m)^(\d+)\. ", g["resposta"]), [])  # todos no formato "N) "
+        self.assertEqual(len(re.findall(r"(?m)^\d+\) ", g["resposta"])), 36)
+        self.assertNotIn("\n\n\n", g["resposta"])
+        self.assertIn(".\n\n14) ", g["resposta"])  # linha em branco entre itens também no bloco que vinha sem
+        linhas = g["fundamentacao"].splitlines()
+        h1 = [l for l in linhas if l.startswith("- [H1]")]
+        self.assertEqual(len(h1), 1)  # uma linha por fonte
+        self.assertTrue(h1[0].endswith("Também usada nas perguntas 13–36."))
+        notas = g["notas"].splitlines()
+        self.assertEqual(notas[0], "- Base: parcial nas perguntas 1–12; insuficiente nas perguntas 13–36.")
+        self.assertEqual(notas[1], "- Perguntas sem base: 2–3, 12, 14–15, 24, 26–27, 36.")
+        self.assertIn("- (perguntas 1–36) Conferir com a área técnica.", notas)
+        self.assertEqual(sum("Conferir com a área técnica" in l for l in notas), 1)
+
+    def test_anexos(self):
+        self.assertEqual(ia.anexos("1) Segue em anexo a relação.\n2) Item dois.\n3) Segue anexo. [COMPLETAR: arquivo a anexar]"), [1])
+        self.assertEqual(ia.anexos("Prezado, segue resposta em anexo."), [0])
+        self.assertEqual(ia.anexos("Prezado, segue resposta em anexo [COMPLETAR: arquivo a anexar]."), [])
+        self.assertEqual(ia.anexos("1) Os dados estão publicados.\n2) Não há."), [])
+
+
 class TestPrompt(unittest.TestCase):
     def test_prompt_pede_as_tres_partes_e_proibe_invencao(self):
         pr = ia.prompt()
